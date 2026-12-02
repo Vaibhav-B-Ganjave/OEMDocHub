@@ -17,14 +17,33 @@ finished document in the same layout as past ones.
 | **Impact Analysis** | Excel | One row per impacted package, with its user story, current and new package, and the package count and total size underneath. |
 | **Deployment Plan** | Excel | The CCB deployment plan: each activity's start and end time in USA EST, Europe CET, India IST and China CST. |
 
+## Download the app
+
+To just use the app, download **OEMDocHub.exe** from the
+[latest release](https://github.com/Vaibhav-B-Ganjave/OEMDocHub/releases/latest)
+and run it. No Python or installation is needed. It can take 15-20 seconds
+to open.
+
+Windows may show "Windows protected your PC" because the app isn't signed.
+Click **More info**, then **Run anyway**.
+
 ## Getting started
 
-Requires Windows and Python 3.10 or later.
+Requires Windows, [Git](https://git-scm.com/download/win) and
+[Python 3.10 or later](https://www.python.org/downloads/) (tick "Add Python
+to PATH" during setup).
 
 ```
+git clone https://github.com/Vaibhav-B-Ganjave/OEMDocHub.git
+cd OEMDocHub
 pip install -r requirements.txt
 python main.py
 ```
+
+Without Git, use **Code → Download ZIP** on this page and unzip it instead
+of `git clone`.
+
+To get later updates, run `git pull` inside the `OEMDocHub` folder.
 
 The Document Finder also runs on its own:
 
