@@ -257,17 +257,6 @@ class PopupField(ctk.CTkFrame):
             command=command
         )
 
-    def section_label(self, parent, text):
-
-        ctk.CTkLabel(
-            parent,
-            text=text,
-            font=self.ui.font_tiny,
-            text_color=COLOR_MUTED,
-            anchor="w",
-            height=20
-        ).pack(fill="x", pady=(6, 2))
-
 
 class DatePicker(PopupField):
     """A date field with a month calendar."""

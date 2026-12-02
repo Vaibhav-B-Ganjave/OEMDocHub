@@ -23,9 +23,6 @@ SUMMER_OFFSETS = {"EST": 0, "CET": 6, "IST": 9.5, "CST": 12}
 # The "Actual" offsets of past CCB deployment plans; used by default
 EXCEL_OFFSETS = {"EST": 0, "CET": 6, "IST": 9.5, "CST": 12}
 
-# UTC offsets of the zones with no daylight saving time
-IST_UTC = 5.5
-CST_UTC = 8
 
 # The plan as it was run for TcPLM 26.12.03 Client_CAD. The deployment
 # team changes each release, so their rows start with no one responsible.
@@ -44,73 +41,6 @@ DEFAULT_ACTIVITIES = [
 # ===========================
 # PARSING
 # ===========================
-
-DATE_FORMATS = [
-    "%d/%m/%Y", "%d/%m/%y",
-    "%d-%m-%Y", "%d-%m-%y",
-    "%d.%m.%Y", "%d.%m.%y",
-    "%Y-%m-%d",
-    "%d %b %Y", "%d %B %Y",
-    "%d %b %y", "%d %B %y"
-]
-
-
-def parse_date(text):
-    """Day first, as in the release notes: 26/11/2026, 26 Nov 2026."""
-
-    text = " ".join(text.replace(",", " ").split())
-
-    for fmt in DATE_FORMATS:
-
-        try:
-            return datetime.strptime(text, fmt).date()
-
-        except ValueError:
-            continue
-
-    return None
-
-
-def parse_time(text):
-    """8:00 AM, 8 AM, 8am, 08:00, 20:30 -> (hour, minute)."""
-
-    match = re.fullmatch(
-        r"\s*(\d{1,2})(?:[:.](\d{2}))?\s*([AaPp])?\.?\s*[Mm]?\.?\s*",
-        text
-    )
-
-    if not match:
-        return None
-
-    hour = int(match.group(1))
-    minute = int(match.group(2) or 0)
-    half = (match.group(3) or "").upper()
-
-    if minute > 59:
-        return None
-
-    if half:
-
-        if not 1 <= hour <= 12:
-            return None
-
-        hour = hour % 12 + (12 if half == "P" else 0)
-
-    elif hour > 23:
-        return None
-
-    return hour, minute
-
-
-def parse_start(date_text, time_text):
-
-    day = parse_date(date_text)
-    clock = parse_time(time_text)
-
-    if not day or not clock:
-        return None
-
-    return datetime(day.year, day.month, day.day, *clock)
 
 
 def parse_duration(text):
@@ -165,10 +95,6 @@ def parse_offset(text):
 # DISPLAY
 # ===========================
 
-def format_duration(minutes):
-
-    return f"{minutes // 60}:{minutes % 60:02d}"
-
 
 def format_hours(hours):
     """9.5 -> 9:30, as Excel shows the offsets."""
@@ -178,11 +104,6 @@ def format_hours(hours):
     sign = "-" if hours < 0 else ""
 
     return f"{sign}{minutes // 60}:{minutes % 60:02d}"
-
-
-def format_offset(hours):
-
-    return f"{hours:g}"
 
 
 def format_moment(moment):
@@ -241,23 +162,6 @@ def europe_dst(utc_moment):
     ends = datetime.combine(last_sunday(year, 10), datetime.min.time())
 
     return begins + timedelta(hours=1) <= utc_moment < ends + timedelta(hours=1)
-
-
-def auto_offsets(start):
-    """Each zone's offset from US Eastern time at the plan's start."""
-
-    eastern_utc = -4 if us_eastern_dst(start) else -5
-
-    utc_moment = start - timedelta(hours=eastern_utc)
-
-    cet_utc = 2 if europe_dst(utc_moment) else 1
-
-    return {
-        "EST": 0,
-        "CET": cet_utc - eastern_utc,
-        "IST": IST_UTC - eastern_utc,
-        "CST": CST_UTC - eastern_utc
-    }
 
 
 def season_note(start):

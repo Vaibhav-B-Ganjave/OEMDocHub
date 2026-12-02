@@ -44,20 +44,3 @@ class Feature:
 
     def shutdown(self):
         """Called when the app closes."""
-
-
-class ComingSoonFeature(Feature):
-    """Placeholder page for a document type that is not built yet."""
-
-    subtitle = ""
-    message = ""
-
-    def build(self):
-
-        self.ui.create_coming_soon_page(
-            self.key,
-            self.title,
-            self.subtitle,
-            self.icon,
-            self.message
-        )

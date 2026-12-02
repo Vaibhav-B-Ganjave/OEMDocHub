@@ -1,19 +1,6 @@
 """Text the release notes fill in automatically when a field is left empty."""
 
 import re
-from datetime import datetime
-
-
-DATE_FORMATS = [
-    "%d/%m/%Y",
-    "%d.%m.%Y",
-    "%d-%m-%Y",
-    "%Y-%m-%d",
-    "%d %B %Y",
-    "%d %b %Y",
-    "%B %d %Y",
-    "%b %d %Y"
-]
 
 
 def ordinal_suffix(day):
@@ -22,32 +9,6 @@ def ordinal_suffix(day):
         return "th"
 
     return {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
-
-
-def split_release_date(text):
-    """(day, suffix, rest) for the Release Date line, e.g. 13, th, JULY 2026.
-
-    Text that isn't a recognised date is used as typed.
-    """
-
-    text = text.strip()
-
-    # "13th July 2026" and "July 13, 2026" parse once the extras go
-    cleaned = re.sub(r"(\d)(st|nd|rd|th)\b", r"\1", text, flags=re.I)
-    cleaned = cleaned.replace(",", " ")
-    cleaned = " ".join(cleaned.split())
-
-    for date_format in DATE_FORMATS:
-
-        try:
-            date = datetime.strptime(cleaned, date_format)
-
-        except ValueError:
-            continue
-
-        return release_date_parts(date)
-
-    return text, "", ""
 
 
 def release_date_parts(date):
@@ -121,24 +82,6 @@ def format_download_size(text, unit="MB"):
         return f"{text} {unit}"
 
     return text
-
-
-def build_summary(package_names):
-
-    # Used when the Summary field is left empty
-    if not package_names:
-        return ""
-
-    return "Upgrade the " + join_names(package_names)
-
-
-def join_names(names):
-
-    # "A", "A and B", "A, B and C"
-    if len(names) < 2:
-        return "".join(names)
-
-    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def build_changes(package_names):

@@ -63,7 +63,14 @@ from tkinter import ttk, filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
 
-from app.common import theme
+# Run on its own (python app/features/document_finder/oem_search_app.py),
+# the project folder isn't on the import path yet; the colours come from
+# the app's theme
+if __package__ in (None, ""):
+    sys.path.insert(0, os.path.abspath(os.path.join(
+        os.path.dirname(__file__), "..", "..", "..")))
+
+from app.common import theme  # noqa: E402
 
 
 # ====================================================================
@@ -242,14 +249,6 @@ def list_subfolders(path):
 def is_web_link(text):
 
     return text.strip().lower().startswith(("http://", "https://"))
-
-
-def app_data_dir():
-    """Where the SharePoint sign-in is remembered, per Windows user."""
-
-    base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
-
-    return os.path.join(base, APP_TITLE)
 
 
 def downloads_folder():
