@@ -1,0 +1,14 @@
+__pycache__/
+*.pyc
+
+# PyInstaller
+build/
+dist/
+
+# Generated at runtime
+output/
+temp/
+
+# Built app and archives
+*.exe
+*.7z

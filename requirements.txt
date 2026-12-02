@@ -1,0 +1,13 @@
+# Word Generator
+customtkinter
+docxtpl
+python-docx
+Pillow
+
+# Document Finder - reading files and SharePoint
+pandas
+openpyxl
+PyPDF2
+python-pptx
+requests
+pywebview

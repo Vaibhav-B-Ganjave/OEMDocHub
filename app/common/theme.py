@@ -1,0 +1,57 @@
+"""Colours, fonts and icons shared by every page."""
+
+import customtkinter as ctk
+
+
+ctk.set_appearance_mode("light")
+ctk.set_default_color_theme("blue")
+
+# Content area
+COLOR_BG = "#F1F4F9"
+COLOR_SURFACE = "#FFFFFF"
+COLOR_BORDER = "#E3E8F0"
+COLOR_INPUT_BG = "#F8FAFC"
+COLOR_INPUT_BORDER = "#D9E0EA"
+COLOR_TEXT = "#15202E"
+COLOR_MUTED = "#677489"
+COLOR_PLACEHOLDER = "#9AA6B8"
+
+# Accent
+COLOR_PRIMARY = "#1F5FBF"
+COLOR_PRIMARY_HOVER = "#184C99"
+COLOR_PRIMARY_SOFT = "#EAF1FC"
+
+# Status
+COLOR_SUCCESS = "#1E9E55"
+COLOR_SUCCESS_SOFT = "#E6F6EC"
+COLOR_ERROR = "#D64545"
+COLOR_EMPTY_DOT = "#CBD3DF"
+
+# Sidebar
+COLOR_SIDEBAR = "#0E2340"
+COLOR_SIDEBAR_ACTIVE = "#1B375E"
+COLOR_SIDEBAR_HOVER = "#152D4F"
+COLOR_SIDEBAR_TEXT = "#FFFFFF"
+COLOR_SIDEBAR_MUTED = "#8FA3BF"
+COLOR_SIDEBAR_ACCENT = "#3D8BFF"
+
+FONT_FAMILY = "Calibri"
+
+# Windows' built-in icon font (Windows 10 and 11)
+ICON_FONT_FAMILY = "Segoe MDL2 Assets"
+
+ICON_HOME = "\uE80F"
+ICON_DOCUMENT = "\uE8A5"
+ICON_NOTES = "\uE70B"
+ICON_ANALYSIS = "\uE9D9"
+ICON_DEPLOY = "\uE898"
+ICON_SEARCH = "\uE721"
+ICON_CALENDAR = "\uE787"
+ICON_CLOCK = "\uE823"
+ICON_CHEVRON_DOWN = "\uE70D"
+ICON_CHEVRON_RIGHT = "\uE76C"
+
+CONTENT_SIDE_PADDING = 10
+
+# Vertical space between cards
+CARD_GAP = 10

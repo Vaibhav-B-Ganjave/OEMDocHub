@@ -1,0 +1,987 @@
+"""Impact Analysis: builds the impact analysis workbook in two steps.
+
+Step 1 holds what's the same on every row (OEM, CAD, release) and the user
+stories; step 2 lists each impacted package against its user story.
+"""
+
+import os
+
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+
+from app.config import OUTPUT_FOLDER
+from app.common.toggle import Toggle
+from app.common.theme import (
+    COLOR_SURFACE,
+    COLOR_BORDER,
+    COLOR_INPUT_BG,
+    COLOR_INPUT_BORDER,
+    COLOR_TEXT,
+    COLOR_MUTED,
+    COLOR_PRIMARY,
+    COLOR_PRIMARY_SOFT,
+    COLOR_ERROR,
+    ICON_ANALYSIS,
+    CARD_GAP
+)
+from app.features.base import Feature
+from app.features.impact_analysis.impact_generator import (
+    ImpactGenerator,
+    safe_file_name
+)
+from app.features.impact_analysis.impact_helpers import (
+    OEM_EXTRA,
+    CAD_OPTIONS,
+    SIZE_UNITS,
+    DEFAULT_SIZE_UNIT,
+    YES_NO,
+    parse_size,
+    total_size_text,
+    impact_description,
+    story_label,
+    file_name_suggestions
+)
+from app.features.release_notes.feature import OEM_OPTIONS
+from app.features.release_notes.release_helpers import split_user_story
+
+
+STEPS = [
+    ("impact_details", "Release & Stories"),
+    ("impact_packages", "Impacted Packages")
+]
+
+# Rows when the pages first open
+INITIAL_STORY_ROWS = 2
+INITIAL_PACKAGE_ROWS = 1
+
+
+class ImpactAnalysisFeature(Feature):
+
+    key = "impact"
+    title = "Impact Analysis"
+    icon = ICON_ANALYSIS
+    steps = STEPS
+    home_hint = "Packages per story"
+
+    def __init__(self, ui):
+
+        super().__init__(ui)
+
+        self.story_rows = []
+        self.package_rows = []
+
+        # User Story list labels the packages last showed
+        self.shown_labels = None
+
+    def build(self):
+
+        self.create_details_page()
+        self.create_packages_page()
+
+    def refresh(self):
+
+        self.update_file_name()
+
+        self.copy_oem_cad_down()
+
+        stories = self.filled_stories()
+
+        self.story_chip.configure(
+            text=f"  {len(stories)} user "
+                 f"stor{'ies' if len(stories) != 1 else 'y'}  "
+        )
+
+        self.update_story_choices()
+
+        self.update_previews()
+
+        count = len(self.package_rows)
+
+        self.package_chip.configure(
+            text=f"  {count} package{'s' if count != 1 else ''}  "
+        )
+
+        sizes = [
+            (size, row["new_unit"].get())
+            for row in self.package_rows
+            for size in [parse_size(row["new_size"].get())]
+            if size is not None
+        ]
+
+        totals = (
+            f"Total number of packages updated:  {count}        "
+            f"Total size of packages updated:  "
+            f"{total_size_text(sizes) if sizes else '-'}"
+        )
+
+        if self.totals_label.cget("text") != totals:
+            self.totals_label.configure(text=totals)
+
+        self.ui.nav_items["impact_details"]["done"] = bool(
+            self.release.get().strip()
+            and stories
+            and not self.story_problems()
+        )
+
+        self.ui.nav_items["impact_packages"]["done"] = bool(
+            self.package_rows
+            and not self.package_problems(self.package_rows)
+        )
+
+        self.ui.style_nav()
+
+    # ===========================
+    # SHARED BUILDERS
+    # ===========================
+
+    def make_combobox(self, parent, values, width=140, command=None,
+                      editable=False):
+        """(shell, combobox); the caller places the shell."""
+
+        # CTkComboBox paints over its own border behind the arrow button,
+        # so the border comes from this wrapper frame instead
+        shell = ctk.CTkFrame(
+            parent,
+            height=42,
+            corner_radius=8,
+            border_width=1,
+            border_color=COLOR_INPUT_BORDER,
+            fg_color=COLOR_INPUT_BG
+        )
+
+        combobox = ctk.CTkComboBox(
+            shell,
+            width=width,
+            height=38,
+            corner_radius=6,
+            border_width=0,
+            fg_color=COLOR_INPUT_BG,
+            button_color=COLOR_INPUT_BG,
+            button_hover_color=COLOR_PRIMARY_SOFT,
+            dropdown_fg_color=COLOR_SURFACE,
+            dropdown_hover_color=COLOR_PRIMARY_SOFT,
+            dropdown_text_color=COLOR_TEXT,
+            text_color=COLOR_TEXT,
+            font=self.ui.font_body,
+            dropdown_font=self.ui.font_body,
+            values=values,
+            state="normal" if editable else "readonly",
+            command=command
+        )
+
+        self.ui.use_chevron_arrow(combobox)
+
+        combobox.pack(fill="x", padx=2, pady=2)
+
+        return shell, combobox
+
+    def make_switch(self, parent, default):
+        """Yes / No, the chosen one filled."""
+
+        return Toggle(parent, self.ui, YES_NO, default)
+
+    def make_badge(self, parent):
+
+        return ctk.CTkLabel(
+            parent,
+            text="",
+            width=30,
+            height=30,
+            corner_radius=8,
+            fg_color=COLOR_PRIMARY_SOFT,
+            text_color=COLOR_PRIMARY,
+            font=self.ui.font_badge
+        )
+
+    def make_remove_button(self, parent, command):
+
+        return ctk.CTkButton(
+            parent,
+            text="✕",
+            width=42,
+            height=42,
+            corner_radius=8,
+            border_width=1,
+            border_color=COLOR_INPUT_BORDER,
+            fg_color=COLOR_SURFACE,
+            hover_color=COLOR_INPUT_BG,
+            text_color=COLOR_ERROR,
+            font=self.ui.font_button,
+            command=command
+        )
+
+    def column_heading(self, parent, text, row, column, padx=0):
+
+        ctk.CTkLabel(
+            parent,
+            text=text,
+            font=self.ui.font_label,
+            text_color=COLOR_TEXT,
+            anchor="w"
+        ).grid(row=row, column=column, sticky="w", padx=padx, pady=(0, 4))
+
+    # ===========================
+    # STEP 1 - RELEASE & STORIES
+    # ===========================
+
+    def create_details_page(self):
+
+        page = self.ui.make_page(
+            "impact_details",
+            1,
+            "Release & Stories",
+            STEPS
+        )
+
+        card, body = self.ui.make_card(
+            page,
+            "Release",
+            "The same on every row of the impact analysis"
+        )
+
+        card.pack(fill="x", pady=(0, CARD_GAP))
+
+        for column in range(2):
+            body.grid_columnconfigure(column, weight=1, uniform="release")
+
+        def field(label, column):
+
+            box = ctk.CTkFrame(body, fg_color="transparent")
+
+            box.grid(row=0, column=column, sticky="ew",
+                     padx=(0, 18) if column == 0 else 0)
+
+            self.ui.field_label(box, label)
+
+            return box
+
+        self.release = self.ui.make_entry(
+            field("Release ID", 0),
+            "e.g. TcPLM 26.12.03 Client_CAD"
+        )
+
+        self.release.pack(fill="x")
+
+        # Pick a usual name, or type any; a picked one follows the release
+        file_shell, self.file_name = self.make_combobox(
+            field("File Name (.xlsx)", 1),
+            file_name_suggestions(""),
+            command=self.on_file_name_selected,
+            editable=True
+        )
+
+        file_shell.pack(fill="x")
+
+        self.file_name.set("")
+
+        # Index of the picked usual name, or None once typed by hand
+        self.file_format = 0
+
+        self.file_name.bind("<Key>", self.on_file_name_typed, add="+")
+
+        # User stories
+
+        card, body, self.story_chip = self.ui.make_card(
+            page,
+            "User Stories",
+            "Each story's OEM and CAD application; a new row starts with "
+            "the ones above it",
+            chip="  0 user stories  "
+        )
+
+        card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
+
+        self.story_grid = ctk.CTkFrame(body, fg_color="transparent")
+        self.story_grid.pack(fill="x")
+
+        self.story_grid.grid_columnconfigure(1, weight=1)
+
+        self.column_heading(
+            self.story_grid,
+            "User Story (paste from Azure DevOps: ID and title)",
+            0,
+            1
+        )
+
+        self.column_heading(self.story_grid, "OEM", 0, 2, padx=(12, 0))
+        self.column_heading(self.story_grid, "CAD", 0, 3, padx=(12, 0))
+        self.column_heading(self.story_grid, "VDI Update Required", 0, 4,
+                            padx=(12, 0))
+
+        for _ in range(INITIAL_STORY_ROWS):
+            self.add_story_row(layout=False)
+
+        self.layout_story_rows()
+
+        self.ui.make_secondary_button(
+            body,
+            "+  Add User Story",
+            self.add_story_row,
+            width=170
+        ).pack(anchor="w", pady=(12, 0))
+
+        self.ui.make_page_footer(
+            page,
+            next_key="impact_packages"
+        )
+
+    def add_story_row(self, layout=True):
+
+        grid = self.story_grid
+
+        row = {
+            "badge": self.make_badge(grid),
+            "story": self.ui.make_entry(
+                grid,
+                "e.g. User Story 386665: Update: Porsche RPS and LTA "
+                "Configuration"
+            ),
+            "vdi": self.make_switch(grid, "Yes")
+        }
+
+        row["oem_shell"], row["oem"] = self.make_combobox(
+            grid,
+            OEM_EXTRA + OEM_OPTIONS,
+            width=120,
+            editable=True
+        )
+
+        row["cad_shell"], row["cad"] = self.make_combobox(
+            grid,
+            CAD_OPTIONS,
+            width=110,
+            editable=True
+        )
+
+        # Starts with the OEM and CAD of the story above
+        previous = self.story_rows[-1] if self.story_rows else None
+
+        row["oem"].set(previous["oem"].get() if previous else "")
+        row["cad"].set(previous["cad"].get() if previous else CAD_OPTIONS[0])
+
+        row["remove"] = self.make_remove_button(
+            grid,
+            lambda r=row: self.remove_story_row(r)
+        )
+
+        self.story_rows.append(row)
+
+        if layout:
+
+            self.layout_story_rows()
+
+            row["story"].focus_set()
+
+        return row
+
+    def remove_story_row(self, row):
+
+        if len(self.story_rows) == 1:
+
+            row["story"].delete(0, "end")
+            row["vdi"].set("Yes")
+
+            return
+
+        for widget in ("badge", "story", "oem_shell", "cad_shell", "vdi",
+                       "remove"):
+            row[widget].destroy()
+
+        self.story_rows.remove(row)
+
+        # Its packages need another story picking
+        for package in self.package_rows:
+
+            if package["story_row"] is row:
+                package["story_row"] = None
+
+        self.layout_story_rows()
+
+        self.shown_labels = None
+
+    def layout_story_rows(self):
+
+        for number, row in enumerate(self.story_rows, start=1):
+
+            row["badge"].configure(text=str(number))
+
+            row["badge"].grid(row=number, column=0, padx=(0, 12), pady=6)
+            row["story"].grid(row=number, column=1, sticky="ew", pady=6)
+            row["oem_shell"].grid(row=number, column=2, padx=(12, 0),
+                                  pady=6)
+            row["cad_shell"].grid(row=number, column=3, padx=(12, 0),
+                                  pady=6)
+            row["vdi"].grid(row=number, column=4, padx=(12, 0), pady=6)
+            row["remove"].grid(row=number, column=5, padx=(10, 0), pady=6)
+
+    def filled_stories(self):
+        """Story rows with something typed in."""
+
+        return [row for row in self.story_rows if row["story"].get().strip()]
+
+    def copy_oem_cad_down(self):
+        """A story left without OEM or CAD takes them from the story above,
+        except while that box is being typed in."""
+
+        focused = self.ui.root.focus_get()
+
+        above = None
+
+        for row in self.filled_stories():
+
+            for field in ("oem", "cad"):
+
+                box = row[field]
+
+                if above and not box.get().strip() \
+                        and focused is not box._entry:
+                    box.set(above[field].get())
+
+            above = row
+
+    def story_problems(self):
+        """Filled stories missing their OEM or CAD."""
+
+        problems = []
+
+        for number, row in enumerate(self.story_rows, start=1):
+
+            if not row["story"].get().strip():
+                continue
+
+            for field, label in (("oem", "OEM"), ("cad", "CAD")):
+
+                if not row[field].get().strip():
+                    problems.append(f"User story {number}: {label}")
+
+        return problems
+
+    def story_parts(self, row):
+        """(id, title) of a story row."""
+
+        return split_user_story(row["story"].get())
+
+    # ===========================
+    # FILE NAME
+    # ===========================
+
+    def update_file_name(self):
+
+        release = self.release.get().strip()
+
+        suggestions = file_name_suggestions(release)
+
+        if list(self.file_name.cget("values")) != suggestions:
+            self.file_name.configure(values=suggestions)
+
+        if self.file_format is not None:
+
+            name = suggestions[self.file_format] if release else ""
+
+            if self.file_name.get() != name:
+                self.file_name.set(name)
+
+    def on_file_name_selected(self, value):
+
+        values = list(self.file_name.cget("values"))
+
+        self.file_format = values.index(value) if value in values else None
+
+    def on_file_name_typed(self, event):
+
+        # Tab and the arrow keys move around without changing anything
+        if (event.char and event.char.isprintable()) or event.keysym in (
+            "BackSpace", "Delete"
+        ):
+            self.file_format = None
+
+    def current_file_name(self):
+
+        name = self.file_name.get().strip()
+
+        if name.lower().endswith(".xlsx"):
+            name = name[:-5].strip()
+
+        return name or file_name_suggestions(self.release.get().strip())[0]
+
+    # ===========================
+    # STEP 2 - IMPACTED PACKAGES
+    # ===========================
+
+    def create_packages_page(self):
+
+        page = self.ui.make_page(
+            "impact_packages",
+            2,
+            "Impacted Packages",
+            STEPS
+        )
+
+        card, body, self.package_chip = self.ui.make_card(
+            page,
+            "Impacted Packages",
+            chip="  0 packages  ",
+            compact=True
+        )
+
+        card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
+
+        ctk.CTkLabel(
+            body,
+            text="One block per package: the package as it is now, and the "
+                 "new one replacing it. Leave Current empty for a brand-new "
+                 "package (shown as NA), and New Location empty when it "
+                 "doesn't move.",
+            font=self.ui.font_small,
+            text_color=COLOR_MUTED,
+            anchor="w"
+        ).pack(fill="x", pady=(0, 10))
+
+        self.package_list = ctk.CTkFrame(body, fg_color="transparent")
+        self.package_list.pack(fill="x")
+
+        for _ in range(INITIAL_PACKAGE_ROWS):
+            self.add_package_row(focus=False)
+
+        self.ui.make_secondary_button(
+            body,
+            "+  Add Package",
+            self.add_package_row,
+            width=170
+        ).pack(anchor="w", pady=(12, 0))
+
+        # Totals, as the yellow rows under the table
+
+        card, body = self.ui.make_card(page)
+
+        card.pack(fill="x", pady=(0, CARD_GAP))
+
+        self.totals_label = ctk.CTkLabel(
+            body,
+            text="",
+            font=self.ui.font_label,
+            text_color=COLOR_TEXT,
+            anchor="w"
+        )
+
+        self.totals_label.pack(fill="x")
+
+        footer = ctk.CTkFrame(page, fg_color="transparent")
+        footer.pack(fill="x")
+
+        self.ui.make_secondary_button(
+            footer,
+            "←  Back",
+            lambda: self.ui.show_page("impact_details")
+        ).pack(side="left")
+
+        self.ui.make_primary_button(
+            footer,
+            "Download Excel",
+            self.download_excel,
+            width=220
+        ).pack(side="right")
+
+    def add_package_row(self, focus=True):
+
+        block = ctk.CTkFrame(
+            self.package_list,
+            fg_color=COLOR_SURFACE,
+            border_color=COLOR_BORDER,
+            border_width=1,
+            corner_radius=10
+        )
+
+        block.pack(fill="x", pady=(0, 10))
+
+        inner = ctk.CTkFrame(block, fg_color="transparent")
+        inner.pack(fill="x", padx=14, pady=12)
+
+        row = {"block": block}
+
+        # Line 1: package, its user story, predeployable, remove
+
+        head = ctk.CTkFrame(inner, fg_color="transparent")
+        head.pack(fill="x")
+
+        head.grid_columnconfigure(1, weight=2)
+        head.grid_columnconfigure(2, weight=3)
+
+        # Package name, with what it becomes in Impact Description beside it
+        name_heading = ctk.CTkFrame(head, fg_color="transparent", height=24)
+        name_heading.grid(row=0, column=1, sticky="ew", pady=(0, 4))
+
+        # Fixed size, so a long preview never widens the column and every
+        # package's boxes line up
+        name_heading.pack_propagate(False)
+
+        ctk.CTkLabel(
+            name_heading,
+            text="Package Name",
+            font=self.ui.font_label,
+            text_color=COLOR_TEXT
+        ).pack(side="left")
+
+        row["preview"] = ctk.CTkLabel(
+            name_heading,
+            text="",
+            font=self.ui.font_small,
+            text_color=COLOR_MUTED,
+            anchor="w"
+        )
+
+        row["preview"].pack(side="left", padx=(10, 0))
+
+        self.column_heading(head, "User Story", 0, 2, padx=(12, 0))
+        self.column_heading(head, "Predeployable?", 0, 3, padx=(12, 0))
+
+        row["badge"] = self.make_badge(head)
+        row["badge"].grid(row=1, column=0, padx=(0, 12))
+
+        row["name"] = self.ui.make_entry(head, "e.g. PAG_R34")
+        row["name"].grid(row=1, column=1, sticky="ew")
+
+        story_shell, row["story"] = self.make_combobox(
+            head,
+            [],
+            command=lambda value, r=row: self.on_story_selected(r, value)
+        )
+
+        story_shell.grid(row=1, column=2, sticky="ew", padx=(12, 0))
+
+        row["predeployable"] = self.make_switch(head, "No")
+        row["predeployable"].grid(row=1, column=3, padx=(12, 0))
+
+        self.make_remove_button(
+            head,
+            lambda r=row: self.remove_package_row(r)
+        ).grid(row=1, column=4, padx=(10, 0))
+
+        # Lines 2 and 3: the package now, and the new one
+
+        versions = ctk.CTkFrame(inner, fg_color="transparent")
+        versions.pack(fill="x", pady=(12, 0))
+
+        versions.grid_columnconfigure(4, weight=1)
+
+        for column, heading in (
+            (1, "Package ID"),
+            (2, "Size"),
+            (4, "Location")
+        ):
+            self.column_heading(versions, heading, 0, column,
+                                padx=(0 if column == 1 else 10, 0))
+
+        for line, (prefix, title) in enumerate(
+            (("old", "Current"), ("new", "New")),
+            start=1
+        ):
+
+            ctk.CTkLabel(
+                versions,
+                text=title,
+                width=72,
+                font=self.ui.font_label,
+                text_color=COLOR_PRIMARY if prefix == "new" else COLOR_MUTED,
+                anchor="w"
+            ).grid(row=line, column=0, sticky="w", padx=(44, 0), pady=4)
+
+            package_id = self.ui.make_entry(versions, "e.g. 66462")
+            package_id.configure(width=130)
+            package_id.grid(row=line, column=1, pady=4)
+
+            size = self.ui.make_entry(versions, "e.g. 25.5")
+            size.configure(width=100)
+            size.grid(row=line, column=2, padx=(10, 0), pady=4)
+
+            unit_shell, unit = self.make_combobox(versions, SIZE_UNITS,
+                                                  width=72)
+            unit.set(DEFAULT_SIZE_UNIT)
+            unit_shell.grid(row=line, column=3, padx=(6, 0), pady=4)
+
+            location = self.ui.make_entry(
+                versions,
+                "e.g. C:\\tcplm\\Environments\\tc_context\\CAA\\PORSCHE\\R34\\"
+                if prefix == "old"
+                else "Same as current"
+            )
+
+            location.grid(row=line, column=4, sticky="ew", padx=(10, 0),
+                          pady=4)
+
+            row[f"{prefix}_id"] = package_id
+            row[f"{prefix}_size"] = size
+            row[f"{prefix}_unit"] = unit
+            row[f"{prefix}_location"] = location
+
+        # A new package belongs to the same story as the one before it
+        filled = self.filled_stories()
+
+        row["story_row"] = (
+            self.package_rows[-1]["story_row"]
+            if self.package_rows
+            else filled[0] if filled
+            else None
+        )
+
+        self.package_rows.append(row)
+
+        self.number_packages()
+
+        self.shown_labels = None
+
+        if focus:
+            row["name"].focus_set()
+
+        return row
+
+    def remove_package_row(self, row):
+
+        if len(self.package_rows) == 1:
+
+            for field in ("name", "old_id", "old_size", "old_location",
+                          "new_id", "new_size", "new_location"):
+                row[field].delete(0, "end")
+
+            row["predeployable"].set("No")
+
+            return
+
+        row["block"].destroy()
+
+        self.package_rows.remove(row)
+
+        self.number_packages()
+
+    def number_packages(self):
+
+        for number, row in enumerate(self.package_rows, start=1):
+            row["badge"].configure(text=str(number))
+
+    def has_old(self, row):
+        """Anything typed for the current package? If not, it's new."""
+
+        return any(
+            row[field].get().strip()
+            for field in ("old_id", "old_size", "old_location")
+        )
+
+    def update_previews(self):
+        """Shows what each package name becomes in Impact Description."""
+
+        for row in self.package_rows:
+
+            name = row["name"].get().strip()
+
+            text = (
+                "→  Impact Description: " + impact_description(
+                    name,
+                    new_package=not self.has_old(row)
+                )
+                if name
+                else "→  becomes the Impact Description, "
+                     "e.g. Updated PAG_R34"
+            )
+
+            if row["preview"].cget("text") != text:
+                row["preview"].configure(text=text)
+
+    def update_story_choices(self):
+        """Keeps each package's User Story list in step with step 1."""
+
+        filled = self.filled_stories()
+
+        labels = [story_label(*self.story_parts(row)) for row in filled]
+
+        if labels == self.shown_labels:
+            return
+
+        self.shown_labels = labels
+
+        for package in self.package_rows:
+
+            story_row = package["story_row"]
+
+            # Until one is picked, a package goes with the first story
+            if not any(story is story_row for story in filled):
+                story_row = filled[0] if filled else None
+
+            package["story_row"] = story_row
+
+            package["story"].configure(values=labels)
+
+            package["story"].set(
+                labels[filled.index(story_row)] if story_row else ""
+            )
+
+    def on_story_selected(self, row, value):
+
+        filled = self.filled_stories()
+
+        labels = [story_label(*self.story_parts(story)) for story in filled]
+
+        if value in labels:
+            row["story_row"] = filled[labels.index(value)]
+
+    # ===========================
+    # DOWNLOAD
+    # ===========================
+
+    def package_problems(self, rows):
+        """What's missing or unreadable, one line each."""
+
+        problems = []
+
+        for number, row in enumerate(rows, start=1):
+
+            name = row["name"].get().strip() or f"Package {number}"
+
+            if not row["name"].get().strip():
+                problems.append(f"Package {number}: package name")
+
+            if not any(story is row["story_row"]
+                       for story in self.filled_stories()):
+                problems.append(f"{name}: user story")
+
+            if not row["new_id"].get().strip():
+                problems.append(f"{name}: new package ID")
+
+            if parse_size(row["new_size"].get()) is None:
+                problems.append(f"{name}: new package size (a number)")
+
+            if row["old_size"].get().strip() \
+                    and parse_size(row["old_size"].get()) is None:
+                problems.append(f"{name}: current package size (a number)")
+
+        return problems
+
+    def collect_document_data(self):
+
+        packages = []
+
+        for row in self.package_rows:
+
+            story_row = row["story_row"]
+
+            story_id, title = (
+                self.story_parts(story_row) if story_row else ("", "")
+            )
+
+            old_location = row["old_location"].get().strip()
+
+            # Nothing typed for the current package: it's a new one
+            has_old = self.has_old(row)
+
+            packages.append(
+                {
+                    "oem": story_row["oem"].get().strip() if story_row
+                    else "",
+                    "cad": story_row["cad"].get().strip() if story_row
+                    else "",
+                    "story_id": story_id,
+                    "story_title": title,
+                    "vdi": story_row["vdi"].get() if story_row else "",
+                    "description": impact_description(
+                        row["name"].get(),
+                        new_package=not has_old
+                    ),
+                    "has_old": has_old,
+                    "old": (
+                        row["old_id"].get().strip(),
+                        parse_size(row["old_size"].get()),
+                        row["old_unit"].get(),
+                        old_location
+                    ),
+                    "new": (
+                        row["new_id"].get().strip(),
+                        parse_size(row["new_size"].get()),
+                        row["new_unit"].get(),
+                        row["new_location"].get().strip() or old_location
+                    ),
+                    "predeployable": row["predeployable"].get()
+                }
+            )
+
+        return {
+            "release": self.release.get().strip(),
+            "file_name": self.current_file_name(),
+            "packages": packages
+        }
+
+    def missing_details(self, data):
+
+        missing = []
+
+        if not data["release"]:
+            missing.append("Release ID")
+
+        if not self.filled_stories():
+            missing.append("At least one user story")
+
+        missing += self.story_problems()
+
+        return missing + self.package_problems(self.package_rows)
+
+    def download_excel(self):
+
+        data = self.collect_document_data()
+
+        missing = self.missing_details(data)
+
+        if missing:
+
+            messagebox.showwarning(
+                "Details Missing",
+                "Please fill in:\n\n- " + "\n- ".join(missing)
+            )
+
+            return
+
+        os.makedirs(OUTPUT_FOLDER, exist_ok=True)
+
+        output_file = filedialog.asksaveasfilename(
+            title="Save Impact Analysis",
+            initialdir=OUTPUT_FOLDER,
+            initialfile=safe_file_name(data["file_name"]) + ".xlsx",
+            defaultextension=".xlsx",
+            filetypes=[("Excel Workbook", "*.xlsx")]
+        )
+
+        if not output_file:
+            return
+
+        try:
+
+            output_file = ImpactGenerator().generate(data, output_file)
+
+        except PermissionError:
+
+            messagebox.showerror(
+                "Couldn't Save Impact Analysis",
+                f"{output_file}\n\nis open in another program. Close it in "
+                "Excel and try again."
+            )
+
+            return
+
+        except Exception as e:
+
+            messagebox.showerror(
+                "Couldn't Create Impact Analysis",
+                str(e)
+            )
+
+            return
+
+        if messagebox.askyesno(
+            "Impact Analysis Created",
+            f"The impact analysis was saved to:\n{output_file}\n\n"
+            "Open it now?"
+        ):
+
+            try:
+                os.startfile(output_file)
+
+            except OSError:
+                pass
