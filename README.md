@@ -1,53 +1,111 @@
 # OEM DocHub
 
-Desktop app for OEM documentation:
+A Windows desktop app that creates the documents needed for a TcPLM release:
+design documents and release notes in Word, impact analyses and deployment
+plans in Excel. It also includes a search tool for OEM document libraries.
 
-- **Document Finder** - browse and search an OEM document
-  library (local folder or SharePoint), including the text inside Word, Excel,
-  PDF and PowerPoint files.
-- **Design Document** - builds the package upgrade Word document from the
-  user story details and screenshots. One document can cover several user
-  stories (each a linked line at the top; the file is named after the
-  first), and each step can hold several screenshots (the + beside Browse).
-- **Release Notes** - builds the release notes Word document from the
-  release details, impacted packages and user stories.
-- **Deployment Plan** - builds the CCB deployment plan Excel workbook from
-  the start time (USA EST) and the activities, with each activity's start
-  and end shown in EST, CET, IST and CST.
-- **Impact Analysis** - builds the impact analysis Excel workbook: one row
-  per impacted package with its user story, current and new package, and
-  the package count and total size underneath.
+Fill in a few pages, paste screenshots with Ctrl+V, and the app writes a
+finished document in the same layout as past ones.
 
-## Run
+## Features
+
+| Feature | Output | What it does |
+|---|---|---|
+| **Document Finder** | – | Browses and searches an OEM document library, in a local folder or on SharePoint, including the text inside Word, Excel, PDF and PowerPoint files. |
+| **Design Document** | Word | Builds the package upgrade document from the user stories, the package list and screenshots. |
+| **Release Notes** | Word | Builds the release notes from the release details, the impacted packages and the user stories. |
+| **Impact Analysis** | Excel | One row per impacted package, with its user story, current and new package, and the package count and total size underneath. |
+| **Deployment Plan** | Excel | The CCB deployment plan: each activity's start and end time in USA EST, Europe CET, India IST and China CST. |
+
+## Getting started
+
+Requires Windows and Python 3.10 or later.
 
 ```
 pip install -r requirements.txt
 python main.py
 ```
 
-The Document Finder still runs on its own as well:
+The Document Finder also runs on its own:
 
 ```
 python app/features/document_finder/oem_search_app.py
 ```
 
-## Build the .exe
+### Build the .exe
 
-Run `build_exe.bat`. It produces `dist\OEMDocHub.exe`, which needs no
-Python installed.
+Run `build_exe.bat`. It creates `dist\OEMDocHub.exe`, a single file that
+runs without Python installed.
 
-## Layout
+Generated documents are saved in an `output` folder, next to the .exe when
+running the built app, or in the project folder when running from source.
+
+## Using the app
+
+Each document is built in a few steps shown in the sidebar. A tick appears
+beside a step once its required fields are filled in. If something is
+missing when you generate, the app lists exactly what to fill in.
+
+### Design Document
+
+1. **User Story Details:** paste each user story as copied from Azure DevOps
+   (e.g. `User Story 386655: Update Porsche Supplier Base Package`). Use
+   **+ Add User Story** for more than one. Pick the OEM and list the
+   packages, one per line, then click **Create Package Forms**.
+2. **Shared Screenshots:** the SharePoint folder, Mendix tabs and so on.
+3. **Package Details:** name, installation path and screenshots for each
+   package.
+4. **Testing:** the test steps, each with an optional screenshot.
+
+Paste a screenshot with Ctrl+V into any screenshot box, or click Browse.
+Click **+** beside Browse to add more screenshots to the same step.
+
+Each user story becomes a linked line at the top of the document, and the
+file is named after the first one.
+
+### Release Notes
+
+Enter the release name, OEM, go-live date, impacted packages and the user
+stories with their screenshots. Changes can be typed, or are filled in as
+"Updated &lt;package&gt;" for each package. Numbers or bullets typed at the
+start of a line are removed, because the document numbers the items itself.
+
+### Impact Analysis
+
+1. **Release & Stories:** the release ID and the user stories, each with its
+   OEM (or *All*), CAD application and whether a VDI update is needed. A new
+   story starts with the OEM and CAD of the one above it.
+2. **Impacted Packages:** for each package, its name, user story, the current
+   package and the new one (ID, size and location). Leave the current package
+   empty for a brand-new package: it is shown as *NA* and described as
+   "Created new package for …".
+
+The total size is the sum of the new package sizes.
+
+### Deployment Plan
+
+1. **Plan Details:** release name, file name, start date and time (USA EST),
+   and the time zone offsets: **Default** (the values used in past plans),
+   **Winter**, **Summer** or **Custom**.
+2. **Activities:** each activity's duration and when it starts (at the plan
+   start, after another activity, or together with one). A live preview shows
+   the schedule in every time zone.
+
+The workbook keeps live formulas, so changing the start time in cell D3
+moves every activity and time zone with it.
+
+## Project layout
 
 ```
 main.py                         entry point
 app/
   config.py                     app name, paths and settings
-  shell/                        the window itself
-    main_window.py              sidebar, navigation, page switching
-    home_page.py, home_art.py   home page and its banner artwork
+  shell/                        the window: sidebar, navigation, home page
   common/                       shared by every feature
-    theme.py                    colours, fonts, icons
+    theme.py                    colours, fonts, icons, spacing
     widgets.py                  cards, buttons, entries, page scaffolding
+    pickers.py                  date and time pickers
+    toggle.py                   Yes / No switch
     clipboard.py                pastes screenshots from the clipboard
   features/                     one folder per main menu entry
     base.py                     what a feature provides
@@ -55,59 +113,41 @@ app/
     design_document/            pages, Word generation, package helpers
     release_notes/              pages, Word generation, auto-filled text
     impact_analysis/            pages, package text and totals, Excel output
-    deployment_plan/            pages, schedule / time zones, Excel output
+    deployment_plan/            pages, schedule and time zones, Excel output
 resources/                      bundled into the .exe
   templates/                    Word templates
   images/                       fixed screenshots, e.g. the Applications menu
   icons/                        app icon
-output/                         generated documents
-temp/                           pasted screenshots
 ```
 
-### Release notes template
+## Word templates
 
-`resources/templates/Release_Notes_Template.docx` was made from the
-TcPLM 26.07.03 Client_CAD FT1 release notes and can be edited in Word. Keep
-the `{{ ... }}` placeholders and `{%p ... %}` lines; they are filled in from
-the Release Notes pages:
+The Word documents are filled from templates in `resources/templates/`,
+which can be edited in Word. Keep the `{{ ... }}` placeholders and the
+`{%p ... %}` lines; the app fills them in.
 
-| Placeholder | Filled from |
+- `US_Template3.docx`: Design Document. Each screenshot step is a loop
+  (`{%p for shot in prod_screenshots %}`), so a step can hold several
+  screenshots.
+- `Release_Notes_Template.docx`: Release Notes, built from the TcPLM
+  26.12.03 Client_CAD release notes.
+
+| Release notes placeholder | Filled from |
 |---|---|
 | `release_name` | Release Name |
-| `summary` | Summary, or "Upgrade the <packages>" when empty |
-| `changes` (loop) | Changes, or "Updated the <package>." per package when empty |
+| `summary` | Summary, shown only when typed |
+| `changes` (loop) | Changes, or "Updated &lt;package&gt;" for each package when empty |
 | `environment` | Environment (default PPAL2) |
-| `oem_upper`, `app_name` | OEM Name, e.g. PORSCHE and Catia Porsche |
-| `date_day`, `date_suffix`, `date_rest` | Go Live Date, e.g. 13 / th / JULY 2026 |
+| `oem_upper`, `app_name` | OEM, e.g. PORSCHE and Catia PORSCHE |
+| `date_day`, `date_suffix`, `date_rest` | Go Live Date, e.g. 7 / th / DECEMBER 2026 |
 | `packages` (loop) | Impacted Packages |
 | `download_size` | Download Size; a plain number gets the KB / MB / GB picked beside it |
-| `stories` (loop) | User Stories: linked heading and each of its screenshots |
+| `stories` (loop) | User Stories: linked line and each of its screenshots |
 
-### Deployment plan workbook
-
-Written by `deployment_plan/plan_generator.py` in the layout of past CCB
-deployment plans, with live formulas: change the start time in D3 and every
-activity and time zone follows. Each activity starts at the plan start, after
-an earlier activity ends, or alongside one ("Starts" on the Activities page).
-
-The file name is picked on Plan Details from the usual ones
-(`<release> CCB Deployment Plan`, `<release> Validation Deployment Plan`,
-`Deployment Plan_<release>` - see `FILE_NAME_FORMATS` in `plan_helpers.py`)
-or typed freely.
-
-The time zone offsets (hours ahead of EST) go in the "Actual" column under
-the plan. **Default** uses the Actual values of past plans (CET +6,
-IST +9.5, CST +12); Winter (+6, +10.5, +13), Summer (+6, +9.5, +12) or your
-own values (Custom) can be picked instead, by clicking a column of the
-Time Zones table on Plan Details.
-
-### Adding a main menu entry
+## Adding a main menu entry
 
 1. Create a folder under `app/features/` with a `feature.py` holding a
    `Feature` subclass (see `base.py`). Give it `steps` to make it a
    collapsible group in the sidebar.
 2. Export it from the folder's `__init__.py`.
 3. Add it to `FEATURES` in `app/features/__init__.py`.
-
-Generated documents and pasted screenshots are written next to the .exe when
-running the built app, or in the project folder when running from source.
