@@ -416,7 +416,7 @@ class LauncherPackages:
     # ===========================
 
     def choose_packages(self):
-        """Pick each OEM's new packages (DEV / QA) and the current ones they
+        """Pick each OEM's new packages (DEV) and the impacted ones they
         replace (PROD), side by side."""
 
         oems = self.feature.story_oems()
@@ -453,7 +453,7 @@ class LauncherPackages:
             def newest_first(found):
                 return sorted(found, key=lambda p: -int_or_zero(p["id"]))
 
-            # PROD is what users have now; DEV and QA hold the next version
+            # PROD is what users have now; DEV holds the next version
             current = newest_first(
                 p for p in packages.values() if "PROD" in p.get("envs", [])
             )
@@ -461,7 +461,7 @@ class LauncherPackages:
             new = newest_first(
                 p for p in packages.values()
                 if p["id"] not in shown
-                and ({"DEV", "QA"} & set(p.get("envs", [])))
+                and "DEV" in p.get("envs", [])
             )
 
             pairs = PackagePicker(self.ui, oem, current, new).result
@@ -482,7 +482,7 @@ class LauncherPackages:
 
 class PackagePicker:
     """Two lists of one OEM's packages: current (PROD) on the left, new
-    (DEV / QA) on the right. result: [(new, current or None), ...]."""
+    (DEV) on the right. result: [(new, current or None), ...]."""
 
     def __init__(self, ui, oem, current, new):
 
@@ -544,11 +544,11 @@ class PackagePicker:
 
         self.new_ticks = self.make_side(
             sides, 1,
-            "New packages  (DEV / QA)",
+            "New packages  (DEV)",
             "The next version being prepared: the packages to deploy",
             new,
             show_env=True,
-            empty=f"No new {oem} packages in DEV or QA right now."
+            empty=f"No new {oem} packages in DEV right now."
         )
 
         for tick, package in self.current_ticks:
@@ -656,7 +656,7 @@ class PackagePicker:
         headings = ["", "ID", "Package / Location", "Size"]
 
         if show_env:
-            headings += ["Env", "Replaces"]
+            headings.append("Replaces")
 
         for col, heading in enumerate(headings):
             ctk.CTkLabel(
@@ -706,18 +706,8 @@ class PackagePicker:
             ).grid(row=line, column=3, sticky="nw", padx=6, pady=3)
 
             if show_env:
-                ctk.CTkLabel(
-                    listing,
-                    text=launcher_api.environment_text(
-                        [e for e in package.get("envs", [])
-                         if e in ("DEV", "QA")]
-                    ),
-                    font=ui.font_small,
-                    text_color=COLOR_MUTED,
-                    anchor="w"
-                ).grid(row=line, column=4, sticky="nw", padx=6, pady=3)
 
-                # Filled in as the current package is picked
+                # Filled in as the impacted package is picked
                 replaces = ctk.CTkLabel(
                     listing,
                     text="",
@@ -727,7 +717,7 @@ class PackagePicker:
                     width=130
                 )
 
-                replaces.grid(row=line, column=5, sticky="nw", padx=6,
+                replaces.grid(row=line, column=4, sticky="nw", padx=6,
                               pady=3)
 
                 self.replaces_labels[package["id"]] = replaces
