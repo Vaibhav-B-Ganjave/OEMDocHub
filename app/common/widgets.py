@@ -4,6 +4,8 @@ from tkinter import filedialog
 
 import customtkinter as ctk
 
+from app.common.dropdown import ScrollDropdown
+
 from app.common.theme import (
     COLOR_BG,
     COLOR_SURFACE,
@@ -252,6 +254,9 @@ class WidgetsMixin:
         canvas.delete("dropdown_arrow")
         combobox.draw_engine.draw_dropdown_arrow = draw_chevron
         combobox._draw(no_color_updates=False)
+
+        # A list that scrolls, in place of the menu that runs off the screen
+        ScrollDropdown(combobox, self)
 
     def browse_file(self, entry):
 

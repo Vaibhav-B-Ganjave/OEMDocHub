@@ -43,8 +43,10 @@ from app.features.impact_analysis.impact_helpers import (
     story_label,
     file_name_suggestions
 )
+from app.features.impact_analysis import launcher_api
 from app.features.impact_analysis.launcher_api import environment_text
 from app.features.impact_analysis.launcher_packages import LauncherPackages
+from app.features.impact_analysis.excel_preview import ExcelPreview
 from app.features.release_notes.feature import OEM_OPTIONS
 from app.features.release_notes.release_helpers import split_user_story
 
@@ -72,6 +74,9 @@ class ImpactAnalysisFeature(Feature):
         # User Story list labels the packages last showed
         self.shown_labels = None
 
+        # The Launcher's OEM and CAD lists the story rows last showed
+        self.shown_oem_cads = None
+
         self.launcher = LauncherPackages(self)
 
     def build(self):
@@ -90,6 +95,8 @@ class ImpactAnalysisFeature(Feature):
         self.update_file_name()
 
         self.copy_oem_cad_down()
+
+        self.update_oem_cad_choices()
 
         stories = self.filled_stories()
 
@@ -367,18 +374,19 @@ class ImpactAnalysisFeature(Feature):
             "vdi": self.make_switch(grid, "Yes")
         }
 
-        # Picking an OEM gets its packages from the PPA Launcher
+        # The OEMs and CADs the PPA Launcher's applications name; picking
+        # an OEM gets its packages and narrows the CADs to its own
         row["oem_shell"], row["oem"] = self.make_combobox(
             grid,
-            OEM_EXTRA + OEM_OPTIONS,
+            self.oem_choices(),
             width=120,
             editable=True,
-            command=self.launcher.oem_picked
+            command=lambda oem, r=row: self.oem_chosen(r, oem)
         )
 
         row["cad_shell"], row["cad"] = self.make_combobox(
             grid,
-            CAD_OPTIONS,
+            self.cad_choices(""),
             width=110,
             editable=True
         )
@@ -387,7 +395,12 @@ class ImpactAnalysisFeature(Feature):
         previous = self.story_rows[-1] if self.story_rows else None
 
         row["oem"].set(previous["oem"].get() if previous else "")
-        row["cad"].set(previous["cad"].get() if previous else CAD_OPTIONS[0])
+        row["cad"].set(
+            previous["cad"].get() if previous else self.cad_choices("")[0]
+        )
+
+        # The OEM its CAD list was last narrowed for
+        row["cads_for"] = None
 
         row["remove"] = self.make_remove_button(
             grid,
@@ -468,6 +481,91 @@ class ImpactAnalysisFeature(Feature):
                     box.set(above[field].get())
 
             above = row
+
+    # ===========================
+    # OEM AND CAD LISTS
+    # ===========================
+
+    def oem_choices(self):
+        """All, then the OEMs the Launcher's applications name (the usual
+        ones until the first sync)."""
+
+        oems = [
+            oem for oem in launcher_api.known_oem_cads() if oem != "All"
+        ]
+
+        return OEM_EXTRA + (oems or OEM_OPTIONS)
+
+    def cad_choices(self, oem):
+        """The CADs the Launcher has for this OEM: Porsche -> Catia. An OEM
+        it doesn't know, or none yet, gets every CAD."""
+
+        known = {
+            name.lower(): cads
+            for name, cads in launcher_api.known_oem_cads().items()
+        }
+
+        return (
+            known.get(oem.strip().lower())
+            or known.get("all")
+            or CAD_OPTIONS
+        )
+
+    def oem_chosen(self, row, oem):
+
+        self.narrow_cads(row)
+
+        self.launcher.oem_picked(oem)
+
+    def narrow_cads(self, row):
+        """The row's CAD list for its OEM; a CAD the OEM doesn't have moves
+        to its first."""
+
+        oem = row["oem"].get().strip()
+
+        # "porsche" typed: written as the list has it, once typing is done
+        spelled = {
+            name.lower(): name for name in launcher_api.known_oem_cads()
+        }.get(oem.lower())
+
+        if spelled and spelled != oem \
+                and self.ui.root.focus_get() is not row["oem"]._entry:
+
+            row["oem"].set(spelled)
+            oem = spelled
+
+        row["cads_for"] = oem
+
+        cads = self.cad_choices(oem)
+
+        row["cad"].configure(values=cads)
+
+        known = {name.lower() for name in launcher_api.known_oem_cads()}
+
+        if oem.lower() in known and row["cad"].get().strip() not in cads:
+            row["cad"].set(cads[0])
+
+    def update_oem_cad_choices(self):
+        """After a sync, and when a row's OEM changes by typing or by
+        copying down from the story above."""
+
+        version = launcher_api.oem_cads_version
+
+        if version != self.shown_oem_cads:
+
+            self.shown_oem_cads = version
+
+            choices = self.oem_choices()
+
+            for row in self.story_rows:
+
+                row["oem"].configure(values=choices)
+                row["cads_for"] = None
+
+        for row in self.story_rows:
+
+            if row["cads_for"] != row["oem"].get().strip():
+                self.narrow_cads(row)
 
     def story_problems(self):
         """Filled stories missing their OEM or CAD."""
@@ -564,9 +662,6 @@ class ImpactAnalysisFeature(Feature):
 
         card.pack(fill="x", pady=(0, CARD_GAP))
 
-        self.launcher.add_environment_picker(body).pack(fill="x",
-                                                        pady=(0, 10))
-
         self.launcher.add_status_label(body).pack(fill="x", pady=(0, 10))
 
         self.empty_note = ctk.CTkLabel(
@@ -633,6 +728,14 @@ class ImpactAnalysisFeature(Feature):
             width=220
         ).pack(side="right")
 
+        # The sheet as it will be downloaded, first
+        self.ui.make_secondary_button(
+            footer,
+            "Preview Excel",
+            self.preview_excel,
+            width=180
+        ).pack(side="right", padx=(0, 10))
+
     def add_package_row(self, focus=True, expanded=True):
         """One package: a summary line, and its fields below when expanded
         (always for one added by hand; on Edit for one from the Launcher)."""
@@ -682,17 +785,36 @@ class ImpactAnalysisFeature(Feature):
 
         row["summary_detail"].grid(row=1, column=1, sticky="w")
 
+        def captioned(column, caption):
+            """A small heading over a control in the summary line."""
+
+            box = ctk.CTkFrame(head, fg_color="transparent")
+            box.grid(row=0, column=column, rowspan=2, padx=(12, 0))
+
+            ctk.CTkLabel(
+                box,
+                text=caption,
+                font=self.ui.font_tiny,
+                text_color=COLOR_MUTED,
+                anchor="w",
+                height=16
+            ).pack(fill="x", pady=(0, 2))
+
+            return box
+
         story_shell, row["story"] = self.make_combobox(
-            head,
+            captioned(2, "User Story"),
             [],
             width=300,
             command=lambda value, r=row: self.on_story_selected(r, value)
         )
 
-        story_shell.grid(row=0, column=2, rowspan=2, padx=(12, 0))
+        story_shell.pack()
 
-        row["predeployable"] = self.make_switch(head, "No")
-        row["predeployable"].grid(row=0, column=3, rowspan=2, padx=(12, 0))
+        row["predeployable"] = self.make_switch(
+            captioned(3, "Predeployable?"), "No"
+        )
+        row["predeployable"].pack()
 
         row["edit"] = self.ui.make_secondary_button(
             head,
@@ -701,12 +823,13 @@ class ImpactAnalysisFeature(Feature):
             width=80
         )
 
-        row["edit"].grid(row=0, column=4, rowspan=2, padx=(10, 0))
+        row["edit"].grid(row=0, column=4, rowspan=2, padx=(10, 0),
+                         pady=(18, 0))
 
         self.make_remove_button(
             head,
             lambda r=row: self.remove_package_row(r)
-        ).grid(row=0, column=5, rowspan=2, padx=(10, 0))
+        ).grid(row=0, column=5, rowspan=2, padx=(10, 0), pady=(18, 0))
 
         # Details: name, the package now and the new one
 
@@ -755,14 +878,14 @@ class ImpactAnalysisFeature(Feature):
                                 padx=(0 if column == 1 else 10, 0))
 
         for line, (prefix, title) in enumerate(
-            (("old", "Current"), ("new", "New")),
+            (("old", "Impacted Package"), ("new", "New Package")),
             start=1
         ):
 
             ctk.CTkLabel(
                 versions,
                 text=title,
-                width=72,
+                width=116,
                 font=self.ui.font_label,
                 text_color=COLOR_PRIMARY if prefix == "new" else COLOR_MUTED,
                 anchor="w"
@@ -785,7 +908,7 @@ class ImpactAnalysisFeature(Feature):
                 versions,
                 "e.g. C:\\tcplm\\Environments\\tc_context\\CAA\\PORSCHE\\R34\\"
                 if prefix == "old"
-                else "Same as current"
+                else "Same as the impacted package"
             )
 
             location.grid(row=line, column=4, sticky="ew", padx=(10, 0),
@@ -847,7 +970,7 @@ class ImpactAnalysisFeature(Feature):
             row["badge"].configure(text=str(number))
 
     def has_old(self, row):
-        """Anything typed for the current package? If not, it's new."""
+        """Anything typed for the impacted package? If not, it's new."""
 
         return any(
             row[field].get().strip()
@@ -997,7 +1120,9 @@ class ImpactAnalysisFeature(Feature):
 
             if row["old_size"].get().strip() \
                     and parse_size(row["old_size"].get()) is None:
-                problems.append(f"{name}: current package size (a number)")
+                problems.append(
+                    f"{name}: impacted package size (a number)"
+                )
 
         return problems
 
@@ -1027,7 +1152,7 @@ class ImpactAnalysisFeature(Feature):
 
             old_location = row["old_location"].get().strip()
 
-            # Nothing typed for the current package: it's a new one
+            # Nothing typed for the impacted package: it's a new one
             has_old = self.has_old(row)
 
             packages.append(
@@ -1079,6 +1204,17 @@ class ImpactAnalysisFeature(Feature):
         missing += self.story_problems()
 
         return missing + self.package_problems(self.package_rows)
+
+    def preview_excel(self):
+
+        data = self.collect_document_data()
+
+        ExcelPreview(
+            self.ui,
+            data,
+            self.missing_details(data),
+            self.download_excel
+        )
 
     def download_excel(self):
 

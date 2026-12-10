@@ -15,7 +15,11 @@ from datetime import datetime
 
 import requests
 
-from app.config import LAUNCHER_API_URL, LAUNCHER_HISTORY_FILE
+from app.config import (
+    LAUNCHER_API_URL,
+    LAUNCHER_HISTORY_FILE,
+    LAUNCHER_SOURCE_FILE
+)
 
 
 # Words an OEM's applications are named with, when not the OEM itself
@@ -36,6 +40,24 @@ VERSION_SUFFIX = re.compile(r"_\d+[A-Za-z]?$")
 RELEASE_IN_NOTES = re.compile(r"(TcPLM\s+[\d.]+(?:\s+[A-Za-z_]+)?)", re.I)
 
 
+# CAD applications, in the order the CAD list offers them
+CAD_NAMES = ("Catia", "NX", "Creo", "TCIC", "AWC")
+
+# The OEM in a CAD application's name: "Catia PORSCHE",
+# "CATIA AUDI Pre deployment", "MB_CARS NX", "GM NX Pre deployment".
+# OEMs are written in capitals; "Catia Prerequisite" isn't one
+CATIA_OEM = re.compile(r"^catia\s+([A-Z][A-Z_]*[A-Z])(?:\s|$)", re.I)
+NX_OEM = re.compile(r"^([A-Z][A-Z_]*[A-Z])\s+NX(?:\s|$|_)")
+CAPITALS = re.compile(r"[A-Z][A-Z_]*[A-Z]")
+
+# Capital words in those names that aren't OEMs
+NOT_OEMS = {"INT", "GC", "ACQ", "AERO", "GLOBAL", "OEM", "PRE", "FCC_NEW"}
+
+# OEMs kept in capitals; the rest read as in past impact analyses: Porsche
+OEM_ACRONYMS = {"BMW", "VW", "HKMC", "GM", "FCA", "PSA", "MAN", "MMC",
+                "GAMC", "JLR"}
+
+
 class LauncherError(Exception):
     """Shown to the user as is."""
 
@@ -44,8 +66,34 @@ class LauncherError(Exception):
 # READING THE API
 # ===========================
 
-def fetch_catalog(url=LAUNCHER_API_URL, timeout=60):
-    """The API's JSON, or LauncherError saying what went wrong."""
+def source_name():
+    """Where the Launcher data comes from, for the status line."""
+
+    if LAUNCHER_SOURCE_FILE:
+        return os.path.basename(LAUNCHER_SOURCE_FILE)
+
+    return "PPA Launcher API"
+
+
+def fetch_catalog(url=LAUNCHER_API_URL, timeout=60,
+                  source_file=LAUNCHER_SOURCE_FILE):
+    """The API's JSON, or LauncherError saying what went wrong.
+
+    While source_file is set (LAUNCHER_SOURCE_FILE) the data is read from
+    that saved API response instead of the API.
+    """
+
+    if source_file:
+
+        if not os.path.isfile(source_file):
+
+            raise LauncherError(
+                f"The saved PPA Launcher data wasn't found:\n{source_file}\n"
+                "Save the API response there, or change "
+                "LAUNCHER_SOURCE_FILE in app/config.py."
+            )
+
+        return load_catalog_file(source_file)
 
     try:
 
@@ -67,13 +115,17 @@ def fetch_catalog(url=LAUNCHER_API_URL, timeout=60):
 
         raise LauncherError("The PPA Launcher didn't answer in time.")
 
-    # Off VPN, Adient's F5 gateway sends every request to its login page
+    # Adient's F5 gateway sends a request without a signed-in session to its
+    # logon page (my.policy). A browser signs in there in the background;
+    # this app can't, so it needs a saved response instead
     if response.is_redirect or "my.policy" in response.headers.get(
             "Location", ""):
 
         raise LauncherError(
-            "The PPA Launcher asked for a login instead of returning data. "
-            "Check that you are connected to the Adient VPN."
+            "The PPA Launcher's sign-in gateway asked for a login instead of "
+            "returning data. The app can't sign in there the way your "
+            "browser does. Open the PPA Launcher API in your browser, save "
+            "the page (Ctrl+S) and sync from that file instead."
         )
 
     if response.status_code != 200:
@@ -113,6 +165,96 @@ def check_catalog(catalog):
         )
 
     return catalog
+
+
+# ===========================
+# OEMS AND CAD APPLICATIONS
+# ===========================
+
+def oem_display(word):
+    """PORSCHE -> Porsche; BMW, MB_CARS stay as they are."""
+
+    if word in OEM_ACRONYMS or "_" in word:
+        return word
+
+    return word.title()
+
+
+def oem_cads(catalog):
+    """{OEM: [CAD, ...]} named by the Launcher's applications, e.g.
+    Porsche: [Catia], MB_CARS: [NX], All: every CAD found.
+
+    TCIC and AWC applications aren't an OEM's, so they only come under
+    "All".
+    """
+
+    found = {}
+    every = set()
+
+    for app in catalog["clientApplications"]:
+
+        name = " ".join((app.get("name") or "").split())
+
+        for pattern, cad in ((CATIA_OEM, "Catia"), (NX_OEM, "NX")):
+
+            match = pattern.match(name)
+
+            # The OEM word itself must be in capitals: Catia Ford 3DX isn't
+            if not match or not CAPITALS.fullmatch(match.group(1)):
+                continue
+
+            word = match.group(1).upper()
+
+            if word in NOT_OEMS:
+                continue
+
+            found.setdefault(oem_display(word), set()).add(cad)
+            every.add(cad)
+
+        upper = name.upper()
+
+        if upper.startswith("TCIC"):
+            every.add("TCIC")
+
+        if re.search(r"(?<![A-Z])AWC(?![A-Z])", upper):
+            every.add("AWC")
+
+    order = {cad: i for i, cad in enumerate(CAD_NAMES)}
+
+    def ordered(cads):
+        return sorted(cads, key=lambda cad: order.get(cad, len(order)))
+
+    result = {"All": ordered(every)} if every else {}
+
+    for oem in sorted(found, key=str.lower):
+        result[oem] = ordered(found[oem])
+
+    return result
+
+
+# The last sync's OEMs and CADs, kept in memory for the story rows' lists
+_oem_cads = None
+oem_cads_version = 0
+
+
+def known_oem_cads():
+    """{OEM: [CAD, ...]} from the last sync, or {} before any."""
+
+    global _oem_cads
+
+    if _oem_cads is None:
+        _oem_cads = read_sync().get("oem_cads") or {}
+
+    return _oem_cads
+
+
+def remember_oem_cads(found):
+
+    global _oem_cads, oem_cads_version
+
+    if found and found != _oem_cads:
+        _oem_cads = found
+        oem_cads_version += 1
 
 
 # ===========================
@@ -494,9 +636,14 @@ def sync(catalog, oems):
             entry["packages"] = current
             entry["release"] = release_id(catalog, oem) or entry["release"]
 
+        # The story rows' OEM and CAD lists, ready at the next start
+        state["oem_cads"] = oem_cads(catalog)
+
         state["synced"] = now_text()
 
         write_sync(state)
+
+    remember_oem_cads(state["oem_cads"])
 
     return found
 

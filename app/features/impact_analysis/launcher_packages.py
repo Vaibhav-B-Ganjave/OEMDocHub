@@ -34,7 +34,18 @@ from app.features.impact_analysis.impact_helpers import format_number
 FRESH_SECONDS = 120
 
 
-def all_oems():
+def all_oems(catalog=None):
+    """The OEMs the Launcher's applications name, or the usual ones when
+    it names none."""
+
+    if catalog is not None:
+        oems = [oem for oem in launcher_api.oem_cads(catalog) if oem != "All"]
+
+    else:
+        oems = [oem for oem in launcher_api.known_oem_cads() if oem != "All"]
+
+    if oems:
+        return oems
 
     # Imported here: the release notes page needs the full UI
     from app.features.release_notes.feature import OEM_OPTIONS
@@ -51,7 +62,7 @@ def sync_now(catalog=None):
     if catalog is None:
         catalog = launcher_api.fetch_catalog()
 
-    return launcher_api.sync(catalog, all_oems())
+    return launcher_api.sync(catalog, all_oems(catalog))
 
 
 class LauncherPackages:
@@ -73,94 +84,6 @@ class LauncherPackages:
     # ===========================
     # ENVIRONMENT
     # ===========================
-
-    def add_environment_picker(self, parent):
-        """All / DEV / QA / PROD, as the Launcher's environments."""
-
-        line = ctk.CTkFrame(parent, fg_color="transparent")
-
-        ctk.CTkLabel(
-            line,
-            text="Environment",
-            font=self.ui.font_label,
-            text_color=COLOR_TEXT,
-            anchor="w"
-        ).pack(side="left", padx=(0, 12))
-
-        picker = ctk.CTkSegmentedButton(
-            line,
-            values=["All", *launcher_api.ENVIRONMENTS],
-            command=self.environment_picked,
-            font=self.ui.font_label,
-            selected_color=COLOR_PRIMARY,
-            selected_hover_color=COLOR_PRIMARY,
-            unselected_color=COLOR_SURFACE,
-            text_color=COLOR_TEXT,
-            height=34
-        )
-
-        picker.set(self.environment)
-        picker.pack(side="left")
-
-        self.environment_counts = ctk.CTkLabel(
-            line,
-            text="",
-            font=self.ui.font_small,
-            text_color=COLOR_MUTED,
-            anchor="w"
-        )
-
-        self.environment_counts.pack(side="left", padx=(14, 0))
-
-        self.show_environment_counts()
-
-        return line
-
-    def environment_picked(self, environment):
-        """Packages from the Launcher outside it go; its own come in."""
-
-        self.environment = environment
-
-        feature = self.feature
-
-        for row in list(feature.package_rows):
-
-            if row.get("launcher_oem") and not launcher_api.in_environment(
-                    row.get("launcher_package") or {}, environment):
-                feature.remove_package_row(row)
-
-        self.fill_all()
-
-    def show_environment_counts(self):
-        """PROD 9 · QA 0 · DEV 0: the stories' OEMs' changed packages in
-        each environment."""
-
-        label = getattr(self, "environment_counts", None)
-
-        if label is None:
-            return
-
-        release = self.feature.release.get().strip()
-
-        changes = [
-            change
-            for oem in self.feature.story_oems()
-            for change in launcher_api.pending_changes(oem, release)
-        ]
-
-        if not changes:
-
-            label.configure(text="")
-
-            return
-
-        label.configure(
-            text="Changed packages:  " + "  ·  ".join(
-                f"{environment} "
-                f"{sum(launcher_api.in_environment(c['new'], environment) for c in changes)}"
-                for environment in launcher_api.ENVIRONMENTS
-            )
-        )
 
     # ===========================
     # SYNCING
@@ -193,7 +116,8 @@ class LauncherPackages:
         synced = launcher_api.read_sync().get("synced", "")
 
         self.status(
-            f"PPA Launcher: last synced {nice_time(synced)}"
+            f"PPA Launcher: last synced {nice_time(synced)} "
+            f"(from {launcher_api.source_name()})"
             if synced
             else "PPA Launcher: not synced yet"
         )
@@ -358,8 +282,12 @@ class LauncherPackages:
 
         synced = launcher_api.read_sync().get("synced", "")
 
-        text = f"PPA Launcher: synced {nice_time(synced)}" if synced \
+        text = (
+            f"PPA Launcher: synced {nice_time(synced)} "
+            f"(from {launcher_api.source_name()})"
+            if synced
             else "PPA Launcher: not synced yet"
+        )
 
         if notes:
             text += "  ·  " + ",  ".join(notes)
@@ -369,7 +297,6 @@ class LauncherPackages:
 
         self.status(text, COLOR_SUCCESS if added else COLOR_MUTED)
 
-        self.show_environment_counts()
 
         for row in self.feature.package_rows:
             self.feature.update_summary(row)
@@ -489,8 +416,8 @@ class LauncherPackages:
     # ===========================
 
     def choose_packages(self):
-        """Any package of the stories' OEMs, e.g. before their first sync
-        has anything to compare with."""
+        """Pick each OEM's new packages (DEV / QA) and the current ones they
+        replace (PROD), side by side."""
 
         oems = self.feature.story_oems()
 
@@ -498,7 +425,7 @@ class LauncherPackages:
 
             messagebox.showinfo(
                 "Pick an OEM",
-                "Pick the OEM of a user story in step 1 first."
+                "Pick the OEM of a user story first."
             )
 
             return
@@ -513,8 +440,7 @@ class LauncherPackages:
 
                 messagebox.showinfo(
                     "Not Synced Yet",
-                    f"{oem}'s packages aren't known yet. Connect to the "
-                    "VPN and click Sync Now."
+                    f"{oem}'s packages aren't known yet. Click Sync Now."
                 )
 
                 continue
@@ -524,109 +450,117 @@ class LauncherPackages:
                 for row in self.feature.package_rows
             }
 
-            choices = sorted(
-                (
-                    p for p in packages.values()
-                    if p["id"] not in shown
-                    and launcher_api.in_environment(p, self.environment)
-                ),
-                key=lambda p: -int_or_zero(p["id"])
+            def newest_first(found):
+                return sorted(found, key=lambda p: -int_or_zero(p["id"]))
+
+            # PROD is what users have now; DEV and QA hold the next version
+            current = newest_first(
+                p for p in packages.values() if "PROD" in p.get("envs", [])
             )
 
-            picked = PackagePicker(
-                self.ui,
-                oem if self.environment == "All"
-                else f"{oem} ({self.environment})",
-                choices
-            ).result
+            new = newest_first(
+                p for p in packages.values()
+                if p["id"] not in shown
+                and ({"DEV", "QA"} & set(p.get("envs", [])))
+            )
 
-            # Their current package isn't known: open them to type it
+            pairs = PackagePicker(self.ui, oem, current, new).result
+
+            # Brand-new packages (no current one) open for a look
             self.add_changes(
                 oem,
-                [{"new": package, "old": None} for package in picked],
+                [{"new": n, "old": o} for n, o in pairs if o],
+                expanded=False
+            )
+
+            self.add_changes(
+                oem,
+                [{"new": n, "old": None} for n, o in pairs if not o],
                 expanded=True
             )
 
 
 class PackagePicker:
-    """Modal list of one OEM's packages to tick; result is the ticked ones."""
+    """Two lists of one OEM's packages: current (PROD) on the left, new
+    (DEV / QA) on the right. result: [(new, current or None), ...]."""
 
-    def __init__(self, ui, oem, packages):
+    def __init__(self, ui, oem, current, new):
 
+        self.ui = ui
         self.result = []
 
         self.window = window = ctk.CTkToplevel(ui.root, fg_color=COLOR_BG)
 
         window.title(f"{oem} Packages - PPA Launcher")
-        window.geometry("1040x640")
-        window.minsize(760, 420)
+        window.geometry("1360x700")
+        window.minsize(980, 460)
         window.transient(ui.root)
 
         ctk.CTkLabel(
             window,
             text=f"{oem} packages in the PPA Launcher",
-            font=ui.font_label,
+            font=ui.font_card_title,
             text_color=COLOR_TEXT,
             anchor="w"
-        ).pack(fill="x", padx=20, pady=(18, 4))
+        ).pack(fill="x", padx=20, pady=(18, 2))
 
         ctk.CTkLabel(
             window,
-            text="Tick the packages to add, newest first. Type the current "
-                 "package of each in its block afterwards.",
+            text="Tick the new packages on the right; the impacted package "
+                 "with the same name is ticked on the left for you. When its "
+                 "impacted package has another name, tick the new one, then "
+                 "its impacted one. A new package with no impacted one is a "
+                 "brand-new package (NA).",
             font=ui.font_small,
             text_color=COLOR_MUTED,
-            anchor="w"
+            anchor="w",
+            justify="left",
+            wraplength=1300
         ).pack(fill="x", padx=20, pady=(0, 10))
 
-        listing = ctk.CTkScrollableFrame(
-            window,
-            fg_color=COLOR_SURFACE,
-            border_color=COLOR_BORDER,
-            border_width=1,
-            corner_radius=10
+        sides = ctk.CTkFrame(window, fg_color="transparent")
+        sides.pack(fill="both", expand=True, padx=20)
+
+        sides.grid_columnconfigure(0, weight=1, uniform="sides")
+        sides.grid_columnconfigure(1, weight=1, uniform="sides")
+        sides.grid_rowconfigure(0, weight=1)
+
+        # New package ID -> the current package it replaces
+        self.links = {}
+
+        # The last new package ticked that has no current one yet
+        self.waiting = None
+
+        self.replaces_labels = {}
+
+        self.current_ticks = self.make_side(
+            sides, 0,
+            "Impacted packages  (PROD)",
+            "What users have today: the package each change replaces",
+            current,
+            show_env=False,
+            empty=f"No {oem} packages in PROD."
         )
 
-        listing.pack(fill="both", expand=True, padx=20)
+        self.new_ticks = self.make_side(
+            sides, 1,
+            "New packages  (DEV / QA)",
+            "The next version being prepared: the packages to deploy",
+            new,
+            show_env=True,
+            empty=f"No new {oem} packages in DEV or QA right now."
+        )
 
-        listing.grid_columnconfigure(5, weight=1)
+        for tick, package in self.current_ticks:
+            tick.configure(
+                command=lambda t=tick, p=package: self.current_ticked(t, p)
+            )
 
-        for column, heading in enumerate(
-            ("", "Package ID", "Package", "Size", "Environment", "Location")
-        ):
-            ctk.CTkLabel(
-                listing,
-                text=heading,
-                font=ui.font_label,
-                text_color=COLOR_TEXT,
-                anchor="w"
-            ).grid(row=0, column=column, sticky="w", padx=6, pady=(4, 6))
-
-        self.ticks = []
-
-        for line, package in enumerate(packages, start=1):
-
-            tick = ctk.CTkCheckBox(listing, text="", width=24)
-            tick.grid(row=line, column=0, padx=6, pady=2)
-
-            self.ticks.append((tick, package))
-
-            size, unit = launcher_api.size_parts(package["size"])
-
-            for column, text in enumerate(
-                (package["id"], package["name"],
-                 f"{format_number(size)} {unit}",
-                 launcher_api.environment_text(package.get("envs", [])),
-                 package["location"]),
-                start=1
-            ):
-                ctk.CTkLabel(
-                    listing,
-                    text=text,
-                    font=ui.font_body,
-                    text_color=COLOR_TEXT,
-                    anchor="w"
-                ).grid(row=line, column=column, sticky="w", padx=6, pady=2)
+        # Ticking a new package ticks the current one of the same name
+        for tick, package in self.new_ticks:
+            tick.configure(
+                command=lambda t=tick, p=package: self.new_ticked(t, p)
+            )
 
         footer = ctk.CTkFrame(window, fg_color="transparent")
         footer.pack(fill="x", padx=20, pady=14)
@@ -637,6 +571,15 @@ class PackagePicker:
             window.destroy
         ).pack(side="left")
 
+        self.summary = ctk.CTkLabel(
+            footer,
+            text="",
+            font=ui.font_small,
+            text_color=COLOR_MUTED
+        )
+
+        self.summary.pack(side="left", padx=16)
+
         ui.make_primary_button(
             footer,
             "Add Ticked Packages",
@@ -645,9 +588,298 @@ class PackagePicker:
             color=COLOR_PRIMARY
         ).pack(side="right")
 
+        self.show_summary()
+
         window.after(50, self.focus)
 
         window.wait_window()
+
+    def make_side(self, parent, column, title, subtitle, packages,
+                  show_env, empty):
+        """One list with its heading; [(tick, package), ...]."""
+
+        ui = self.ui
+
+        side = ctk.CTkFrame(
+            parent,
+            fg_color=COLOR_SURFACE,
+            border_color=COLOR_BORDER,
+            border_width=1,
+            corner_radius=10
+        )
+
+        side.grid(row=0, column=column, sticky="nsew",
+                  padx=(0, 6) if column == 0 else (6, 0))
+
+        ctk.CTkLabel(
+            side,
+            text=title,
+            font=ui.font_label,
+            text_color=COLOR_PRIMARY if column else COLOR_TEXT,
+            anchor="w"
+        ).pack(fill="x", padx=16, pady=(12, 0))
+
+        ctk.CTkLabel(
+            side,
+            text=f"{subtitle}  ·  {len(packages)} packages",
+            font=ui.font_small,
+            text_color=COLOR_MUTED,
+            anchor="w"
+        ).pack(fill="x", padx=16, pady=(0, 6))
+
+        listing = ctk.CTkScrollableFrame(
+            side,
+            fg_color="transparent",
+            corner_radius=0
+        )
+
+        listing.pack(fill="both", expand=True, padx=6, pady=(0, 8))
+
+        listing.grid_columnconfigure(2, weight=1)
+
+        if column == 0:
+            self.current_listing = listing
+
+        if not packages:
+
+            ctk.CTkLabel(
+                listing,
+                text=empty,
+                font=ui.font_body,
+                text_color=COLOR_MUTED,
+                anchor="w"
+            ).grid(row=0, column=0, columnspan=4, sticky="w", padx=10,
+                   pady=10)
+
+            return []
+
+        headings = ["", "ID", "Package / Location", "Size"]
+
+        if show_env:
+            headings += ["Env", "Replaces"]
+
+        for col, heading in enumerate(headings):
+            ctk.CTkLabel(
+                listing,
+                text=heading,
+                font=ui.font_tiny,
+                text_color=COLOR_MUTED,
+                anchor="w"
+            ).grid(row=0, column=col, sticky="w", padx=6, pady=(0, 4))
+
+        ticks = []
+
+        for line, package in enumerate(packages, start=1):
+
+            tick = ctk.CTkCheckBox(
+                listing, text="", width=24,
+                command=self.show_summary
+            )
+            tick.grid(row=line, column=0, padx=6, pady=3, sticky="n")
+
+            ctk.CTkLabel(
+                listing,
+                text=package["id"],
+                font=ui.font_body,
+                text_color=COLOR_TEXT,
+                anchor="w"
+            ).grid(row=line, column=1, sticky="nw", padx=6, pady=3)
+
+            # Name, with its install location small underneath
+            ctk.CTkLabel(
+                listing,
+                text=f"{package['name']}\n{package['location']}",
+                font=ui.font_small,
+                text_color=COLOR_TEXT,
+                anchor="w",
+                justify="left"
+            ).grid(row=line, column=2, sticky="w", padx=6, pady=3)
+
+            size, unit = launcher_api.size_parts(package["size"])
+
+            ctk.CTkLabel(
+                listing,
+                text=f"{format_number(size)} {unit}",
+                font=ui.font_body,
+                text_color=COLOR_TEXT,
+                anchor="w"
+            ).grid(row=line, column=3, sticky="nw", padx=6, pady=3)
+
+            if show_env:
+                ctk.CTkLabel(
+                    listing,
+                    text=launcher_api.environment_text(
+                        [e for e in package.get("envs", [])
+                         if e in ("DEV", "QA")]
+                    ),
+                    font=ui.font_small,
+                    text_color=COLOR_MUTED,
+                    anchor="w"
+                ).grid(row=line, column=4, sticky="nw", padx=6, pady=3)
+
+                # Filled in as the current package is picked
+                replaces = ctk.CTkLabel(
+                    listing,
+                    text="",
+                    font=ui.font_small,
+                    text_color=COLOR_PRIMARY,
+                    anchor="w",
+                    width=130
+                )
+
+                replaces.grid(row=line, column=5, sticky="nw", padx=6,
+                              pady=3)
+
+                self.replaces_labels[package["id"]] = replaces
+
+            ticks.append((tick, package))
+
+        return ticks
+
+    def same_name(self, package):
+        """The current packages with this package's name, newest first."""
+
+        return [
+            (tick, current) for tick, current in self.current_ticks
+            if current["name"].lower() == package["name"].lower()
+            and current["id"] != package["id"]
+        ]
+
+    def new_ticked(self, tick, package):
+
+        if tick.get():
+
+            taken = {id(current) for current in self.links.values()}
+
+            matches = [
+                (t, current) for t, current in self.same_name(package)
+                if id(current) not in taken
+            ]
+
+            if matches:
+
+                # The newest current package of that name
+                match_tick, current = matches[0]
+
+                match_tick.select()
+
+                self.links[package["id"]] = current
+
+                self.show_current(current)
+
+            else:
+
+                # Its current package can be ticked by hand next
+                self.waiting = package
+
+        else:
+
+            current = self.links.pop(package["id"], None)
+
+            if current:
+                self.tick_of(current).deselect()
+
+            if self.waiting is package:
+                self.waiting = None
+
+        self.show_summary()
+
+    def current_ticked(self, tick, current):
+
+        if tick.get():
+
+            waiting = self.waiting
+
+            if waiting and waiting["id"] not in self.links \
+                    and self.tick_of(waiting, new=True).get():
+
+                self.links[waiting["id"]] = current
+                self.waiting = None
+
+        else:
+
+            for new_id, linked in list(self.links.items()):
+
+                if linked is current:
+
+                    del self.links[new_id]
+
+                    # Its new package can take another current one
+                    self.waiting = next(
+                        p for _, p in self.new_ticks if p["id"] == new_id
+                    )
+
+        self.show_summary()
+
+    def tick_of(self, package, new=False):
+
+        ticks = self.new_ticks if new else self.current_ticks
+
+        return next(t for t, p in ticks if p is package)
+
+    def show_current(self, package):
+        """Scrolls the current list to the package just ticked for you."""
+
+        index = next(
+            i for i, (_, current) in enumerate(self.current_ticks)
+            if current is package
+        )
+
+        canvas = self.current_listing._parent_canvas
+
+        canvas.yview_moveto(max(0, index - 2) / len(self.current_ticks))
+
+    def pairs(self):
+        """[(new, current or None)] for the ticked new packages, and the
+        ticked current packages that go with none."""
+
+        pairs = [
+            (package, self.links.get(package["id"]))
+            for tick, package in self.new_ticks
+            if tick.get()
+        ]
+
+        linked = {id(current) for _, current in pairs if current}
+
+        unused = [
+            current for tick, current in self.current_ticks
+            if tick.get() and id(current) not in linked
+        ]
+
+        return pairs, unused
+
+    def show_summary(self):
+
+        pairs, unused = self.pairs()
+
+        replaced = sum(1 for _, current in pairs if current)
+
+        paired = {package["id"]: current for package, current in pairs}
+
+        for new_id, label in self.replaces_labels.items():
+
+            if new_id not in paired:
+                label.configure(text="")
+
+            elif paired[new_id]:
+                label.configure(
+                    text=f"{paired[new_id]['id']}  {paired[new_id]['name']}"
+                )
+
+            else:
+                label.configure(text="new (NA)")
+
+        text = (
+            f"{len(pairs)} new package{'s' if len(pairs) != 1 else ''}: "
+            f"{replaced} replacing an impacted one, "
+            f"{len(pairs) - replaced} brand-new"
+        )
+
+        if unused:
+            text += (f"  ·  {len(unused)} impacted package"
+                     f"{'s' if len(unused) != 1 else ''} with no new one")
+
+        self.summary.configure(text=text)
 
     def focus(self):
 
@@ -662,7 +894,19 @@ class PackagePicker:
 
     def add(self):
 
-        self.result = [package for tick, package in self.ticks if tick.get()]
+        pairs, unused = self.pairs()
+
+        if unused and not messagebox.askyesno(
+            "Impacted Packages Without a New One",
+            "These impacted packages have no new package of the same name "
+            "ticked, so they won't be added:\n\n- "
+            + "\n- ".join(f"{p['name']} ({p['id']})" for p in unused)
+            + "\n\nAdd the others anyway?",
+            parent=self.window
+        ):
+            return
+
+        self.result = pairs
 
         self.window.destroy()
 

@@ -117,27 +117,9 @@ class ImpactGenerator:
 
     def write_package(self, sheet, row, data, package):
 
+        values = row_values(data, package)
+
         story_id = package["story_id"]
-
-        details = (
-            f"User Story {story_id}: {package['story_title']}"
-            if story_id
-            else package["story_title"]
-        )
-
-        values = [
-            package["oem"],
-            package["cad"],
-            int(story_id) if story_id.isdigit() else story_id,
-            data["release"],
-            details,
-            f"VDI Update Required: {package['vdi']}",
-            package["description"],
-            # NA when it's a new package, with nothing before it
-            package_text(*package["old"]) if package["has_old"] else "NA",
-            package_text(*package["new"]),
-            package["predeployable"]
-        ]
 
         for column, value in zip(COLUMNS, values):
 
@@ -201,17 +183,7 @@ class ImpactGenerator:
 
     def write_totals(self, sheet, first, packages):
 
-        totals = [
-            ("Total Number of Packages Updated", len(packages)),
-            (
-                "Total Size of Packages Updated",
-                total_size_text(
-                    (package["new"][1], package["new"][2])
-                    for package in packages
-                    if package["new"][1] is not None
-                )
-            )
-        ]
+        totals = total_rows(packages)
 
         for row, (label, value) in enumerate(totals, start=first):
 
@@ -231,6 +203,49 @@ class ImpactGenerator:
 
                 if column in "HI":
                     cell.fill = TOTAL_FILL
+
+
+def row_values(data, package):
+    """One package's cells, in HEADINGS order: as written to the workbook
+    and shown in the preview."""
+
+    story_id = package["story_id"]
+
+    details = (
+        f"User Story {story_id}: {package['story_title']}"
+        if story_id
+        else package["story_title"]
+    )
+
+    return [
+        package["oem"],
+        package["cad"],
+        int(story_id) if story_id.isdigit() else story_id,
+        data["release"],
+        details,
+        f"VDI Update Required: {package['vdi']}",
+        package["description"],
+        # NA when it's a new package, with nothing before it
+        package_text(*package["old"]) if package["has_old"] else "NA",
+        package_text(*package["new"]),
+        package["predeployable"]
+    ]
+
+
+def total_rows(packages):
+    """The yellow rows under the table: (label, value)."""
+
+    return [
+        ("Total Number of Packages Updated", len(packages)),
+        (
+            "Total Size of Packages Updated",
+            total_size_text(
+                (package["new"][1], package["new"][2])
+                for package in packages
+                if package["new"][1] is not None
+            )
+        )
+    ]
 
 
 def safe_file_name(name):

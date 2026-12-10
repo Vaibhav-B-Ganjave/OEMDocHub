@@ -61,9 +61,18 @@ LAUNCHER_NAME = "PPA Launcher - Server_Home"
 LAUNCHER_URL = "https://launcher.mx.adient.com/index.html"
 
 # Every client application and its packages, as the Launcher has them now
-# (needs the Adient VPN); fills the impact analysis' packages
+# (behind Adient's F5 sign-in gateway, which this app can't pass; a
+# response saved from the browser works instead); fills the impact
+# analysis' packages
 LAUNCHER_API_URL = (
-    "https://launcher.mx.adient.com/rest/myservice/v1v1/R1/abhasma1"
+    "https://launcher.mx.adient.com/rest/myservice/v1/R1/abhasma1"
+)
+
+# For now the Launcher data is read from this saved API response instead of
+# LAUNCHER_API_URL. Set it to "" to fetch from the API once the app can
+# reach it.
+LAUNCHER_SOURCE_FILE = os.path.join(
+    os.path.expanduser("~"), "Downloads", "new 6.txt"
 )
 
 # Each OEM's packages at the last sync and every change seen since
