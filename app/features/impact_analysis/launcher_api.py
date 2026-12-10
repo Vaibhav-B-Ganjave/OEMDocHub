@@ -18,6 +18,7 @@ import requests
 from app.config import (
     LAUNCHER_API_URL,
     LAUNCHER_HISTORY_FILE,
+    LAUNCHER_LOG_FILE,
     LAUNCHER_SOURCE_FILE
 )
 
@@ -104,41 +105,101 @@ def fetch_catalog(url=LAUNCHER_API_URL, timeout=60,
             headers={"Accept": "application/json"}
         )
 
-    except requests.exceptions.ConnectionError:
+    except requests.exceptions.ConnectionError as e:
+
+        log_call(url, f"not reachable: {type(e).__name__}")
 
         raise LauncherError(
             "Couldn't reach the PPA Launcher. Check that you are connected "
-            "to the Adient VPN."
+            "to the Adient network or VPN."
         )
 
     except requests.exceptions.Timeout:
 
+        log_call(url, f"no answer within {timeout} s")
+
         raise LauncherError("The PPA Launcher didn't answer in time.")
 
-    # Adient's F5 gateway sends a request without a signed-in session to its
-    # logon page (my.policy). A browser signs in there in the background;
-    # this app can't, so it needs a saved response instead
-    if response.is_redirect or "my.policy" in response.headers.get(
-            "Location", ""):
+    location = response.headers.get("Location", "")
+    content_type = response.headers.get("Content-Type", "")
+
+    details = (
+        f"HTTP {response.status_code}, {content_type or 'no content type'}, "
+        f"{len(response.content)} bytes"
+        + (f", redirected to {location}" if location else "")
+    )
+
+    # Adient's F5 gateway answers a request without a signed-in session
+    # with its logon page (my.policy), as a redirect or as the page itself
+    if response.is_redirect or "my.policy" in location or (
+            "html" in content_type.lower()
+            and b"my.policy" in response.content[:50000]):
+
+        log_call(url, f"sign-in page instead of data ({details})")
 
         raise LauncherError(
             "The PPA Launcher's sign-in gateway asked for a login instead of "
-            "returning data. The app can't sign in there the way your "
-            "browser does. Open the PPA Launcher API in your browser, save "
-            "the page (Ctrl+S) and sync from that file instead."
+            "returning data. Check that you are on the Adient network or "
+            "VPN. Details are in data\\launcher_api_log.txt next to the app."
         )
 
     if response.status_code != 200:
+
+        log_call(url, f"error ({details})")
 
         raise LauncherError(
             f"The PPA Launcher answered with error {response.status_code}."
         )
 
     try:
-        return check_catalog(response.json())
+        catalog = check_catalog(response.json())
 
     except ValueError:
+
+        log_call(url, f"not JSON ({details})")
+
         raise LauncherError("The PPA Launcher didn't return JSON data.")
+
+    except LauncherError:
+
+        log_call(url, f"JSON without clientApplications ({details})")
+
+        raise
+
+    log_call(
+        url,
+        f"ok ({details}, "
+        f"{len(catalog['clientApplications'])} applications)"
+    )
+
+    return catalog
+
+
+def log_call(url, outcome):
+    """One line in LAUNCHER_LOG_FILE; logging never stops a sync."""
+
+    try:
+
+        folder = os.path.dirname(LAUNCHER_LOG_FILE)
+
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+
+        # Kept short: the last 200 lines
+        lines = []
+
+        if os.path.isfile(LAUNCHER_LOG_FILE):
+
+            with open(LAUNCHER_LOG_FILE, encoding="utf-8") as file:
+                lines = file.read().splitlines()[-199:]
+
+        lines.append(f"{now_text()}  {url}  {outcome}")
+
+        with open(LAUNCHER_LOG_FILE, "w", encoding="utf-8") as file:
+            file.write("\n".join(lines) + "\n")
+
+    except OSError:
+        pass
 
 
 def load_catalog_file(path):
