@@ -63,8 +63,12 @@ LAUNCHER_URL = "https://launcher.mx.adient.com/index.html"
 # Every client application and its packages, as the Launcher has them now
 # (on the Adient network / VPN); fills the impact analysis' packages
 LAUNCHER_API_URL = (
-    "https://launcher.mx.adient.com/rest/myservice/v1/R1/abhasma1"
+    "https://launcher.mx.adient.com/rest/myservice/v1v1/R1/abhasma1"
 )
+
+# A different API address, without rebuilding: its first line, if the file
+# is there
+LAUNCHER_URL_FILE = os.path.join(APP_DIR, "data", "launcher_api_url.txt")
 
 # A saved API response to read instead of LAUNCHER_API_URL, for testing
 # away from the Adient network; "" calls the API

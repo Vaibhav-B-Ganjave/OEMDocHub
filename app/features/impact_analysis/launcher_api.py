@@ -19,7 +19,8 @@ from app.config import (
     LAUNCHER_API_URL,
     LAUNCHER_HISTORY_FILE,
     LAUNCHER_LOG_FILE,
-    LAUNCHER_SOURCE_FILE
+    LAUNCHER_SOURCE_FILE,
+    LAUNCHER_URL_FILE
 )
 
 
@@ -63,6 +64,14 @@ class LauncherError(Exception):
     """Shown to the user as is."""
 
 
+class NotFound(LauncherError):
+    """The API answered 404: no such address."""
+
+
+# The address that last answered, so later syncs go straight to it
+_working_url = None
+
+
 # ===========================
 # READING THE API
 # ===========================
@@ -76,13 +85,45 @@ def source_name():
     return "PPA Launcher API"
 
 
-def fetch_catalog(url=LAUNCHER_API_URL, timeout=60,
-                  source_file=LAUNCHER_SOURCE_FILE):
+def api_url():
+    """LAUNCHER_API_URL, or the address in LAUNCHER_URL_FILE if set."""
+
+    try:
+
+        with open(LAUNCHER_URL_FILE, encoding="utf-8-sig") as file:
+            line = file.readline().strip()
+
+        if line.lower().startswith(("http://", "https://")):
+            return line
+
+    except OSError:
+        pass
+
+    return LAUNCHER_API_URL
+
+
+def other_spelling(url):
+    """.../myservice/v1/... <-> .../myservice/v1v1/...: both have been
+    used for this API's address."""
+
+    if "/myservice/v1v1/" in url:
+        return url.replace("/myservice/v1v1/", "/myservice/v1/")
+
+    if "/myservice/v1/" in url:
+        return url.replace("/myservice/v1/", "/myservice/v1v1/")
+
+    return None
+
+
+def fetch_catalog(url=None, timeout=60, source_file=LAUNCHER_SOURCE_FILE):
     """The API's JSON, or LauncherError saying what went wrong.
 
     While source_file is set (LAUNCHER_SOURCE_FILE) the data is read from
-    that saved API response instead of the API.
+    that saved API response instead of the API. An address the API doesn't
+    know (404) is tried again with the other spelling.
     """
+
+    global _working_url
 
     if source_file:
 
@@ -95,6 +136,44 @@ def fetch_catalog(url=LAUNCHER_API_URL, timeout=60,
             )
 
         return load_catalog_file(source_file)
+
+    if url is None:
+        url = _working_url or api_url()
+
+    tries = [url]
+
+    other = other_spelling(url)
+
+    if other:
+        tries.append(other)
+
+    for attempt in tries:
+
+        try:
+            catalog = fetch_url(attempt, timeout)
+
+        except NotFound:
+
+            if attempt is tries[-1]:
+
+                raise LauncherError(
+                    "The PPA Launcher answered with error 404 (no such "
+                    f"address) for:\n{url}"
+                    + (f"\nand for:\n{other}" if other else "")
+                    + "\n\nCheck the address in your browser and put the "
+                    "one that works in data\\launcher_api_url.txt next to "
+                    "the app."
+                )
+
+            continue
+
+        _working_url = attempt
+
+        return catalog
+
+
+def fetch_url(url, timeout):
+    """One call to the API at this address."""
 
     try:
 
@@ -142,6 +221,12 @@ def fetch_catalog(url=LAUNCHER_API_URL, timeout=60,
             "returning data. Check that you are on the Adient network or "
             "VPN. Details are in data\\launcher_api_log.txt next to the app."
         )
+
+    if response.status_code == 404:
+
+        log_call(url, f"no such address ({details})")
+
+        raise NotFound(f"404 for {url}")
 
     if response.status_code != 200:
 
