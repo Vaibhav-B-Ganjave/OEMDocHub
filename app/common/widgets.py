@@ -258,6 +258,76 @@ class WidgetsMixin:
         # A list that scrolls, in place of the menu that runs off the screen
         ScrollDropdown(combobox, self)
 
+    def place_popup(self, window, width, height):
+        """Sizes a popup window to fit the screen and centres it over the
+        main window, so it never opens off to one side."""
+
+        root = self.root
+
+        root.update_idletasks()
+
+        scale = window._get_window_scaling()
+
+        left, top, right, bottom = self.work_area(window)
+
+        # Inside the screen, less the taskbar and the title bar
+        w = min(int(width * scale), int((right - left) * 0.94))
+        h = min(int(height * scale), int((bottom - top) * 0.88))
+
+        x = root.winfo_rootx() + (root.winfo_width() - w) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - h) // 2
+
+        x = max(left + 8, min(x, right - w - 8))
+        y = max(top + 8, min(y, bottom - h - 48))
+
+        # CustomTkinter scales the size again but not the position
+        window.geometry(
+            f"{round(w / scale)}x{round(h / scale)}+{x}+{y}"
+        )
+
+        # The width in screen pixels, for laying out what's inside
+        return w
+
+    @staticmethod
+    def work_area(window):
+        """(left, top, right, bottom) of the screen less the taskbar, in
+        the same pixels as window positions. Tk's own screen size is in
+        unscaled pixels on a scaled display, so Windows is asked first."""
+
+        try:
+
+            import ctypes
+            from ctypes import wintypes
+
+            rect = wintypes.RECT()
+
+            # SPI_GETWORKAREA
+            if ctypes.windll.user32.SystemParametersInfoW(
+                    0x30, 0, ctypes.byref(rect), 0):
+                return rect.left, rect.top, rect.right, rect.bottom
+
+        except (AttributeError, OSError):
+            pass
+
+        return 0, 0, window.winfo_screenwidth(), window.winfo_screenheight()
+
+    def wrap_label(self, label):
+        """Wraps a label's text to its width instead of cutting it off.
+        For a few labels only: each re-wrap lays its parent out again, so a
+        long list should set a fixed wraplength instead."""
+
+        def wrap(event):
+
+            width = max(120, event.width - 8)
+
+            if label._label.cget("wraplength") != width:
+                label._label.configure(wraplength=width)
+
+        label._label.configure(justify="left")
+        label._canvas.bind("<Configure>", wrap, add="+")
+
+        return label
+
     def browse_file(self, entry):
 
         filename = filedialog.askopenfilename()

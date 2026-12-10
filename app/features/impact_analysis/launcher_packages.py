@@ -24,7 +24,11 @@ from app.common.theme import (
     COLOR_MUTED,
     COLOR_PRIMARY,
     COLOR_SUCCESS,
-    COLOR_ERROR
+    COLOR_SUCCESS_SOFT,
+    COLOR_ERROR,
+    COLOR_ERROR_SOFT,
+    COLOR_INPUT_BG,
+    COLOR_INPUT_BORDER
 )
 from app.features.impact_analysis import launcher_api
 from app.features.impact_analysis.impact_helpers import format_number
@@ -75,6 +79,9 @@ class LauncherPackages:
         self.syncing = False
         self.last_sync = None
 
+        # Not-reachable warning shown since the last good sync
+        self.warned = False
+
         # Status lines on both pages
         self.labels = []
 
@@ -90,26 +97,67 @@ class LauncherPackages:
     # ===========================
 
     def add_status_label(self, parent):
+        """The status line, in a soft box tinted by how things went; the
+        caller places the box it returns."""
 
-        label = ctk.CTkLabel(
-            parent,
+        box = ctk.CTkFrame(parent, fg_color=COLOR_INPUT_BG, corner_radius=8)
+
+        label = self.ui.wrap_label(ctk.CTkLabel(
+            box,
             text="",
             font=self.ui.font_small,
             text_color=COLOR_MUTED,
-            anchor="w",
-            justify="left"
-        )
+            anchor="w"
+        ))
 
-        self.labels.append(label)
+        label.pack(fill="x", padx=14, pady=8)
+
+        self.labels.append((box, label))
 
         self.show_last_sync()
 
-        return label
+        return box
 
     def status(self, text, color=COLOR_MUTED):
 
-        for label in self.labels:
+        tint = {
+            COLOR_ERROR: COLOR_ERROR_SOFT,
+            COLOR_SUCCESS: COLOR_SUCCESS_SOFT
+        }.get(color, COLOR_INPUT_BG)
+
+        for box, label in self.labels:
+
+            box.configure(fg_color=tint)
             label.configure(text=text, text_color=color)
+
+    def show_status_box(self, shown):
+        """Hides the status line while the Launcher can't be reached (a
+        popup says so instead), and puts it back where it was."""
+
+        for box, _ in self.labels:
+
+            if shown == bool(box.winfo_manager()):
+                continue
+
+            if not shown:
+
+                slaves = box.master.pack_slaves()
+                index = slaves.index(box)
+
+                info = box.pack_info()
+                info.pop("in", None)
+
+                box.repack = (info, slaves[index - 1] if index else None)
+                box.pack_forget()
+
+            elif getattr(box, "repack", None):
+
+                info, previous = box.repack
+
+                if previous is not None:
+                    info["after"] = previous
+
+                box.pack(**info)
 
     def show_last_sync(self):
 
@@ -175,19 +223,29 @@ class LauncherPackages:
 
                 self.last_sync = datetime.now()
 
+                self.warned = False
+                self.show_status_box(True)
+
                 self.fill_all()
 
                 return
 
-            self.status(
-                f"PPA Launcher: not reachable - {value.splitlines()[0]} "
-                f"(last synced "
-                f"{nice_time(launcher_api.read_sync().get('synced', ''))})",
-                COLOR_ERROR
-            )
+            # A popup, not a red line on the page
+            self.show_last_sync()
+            self.show_status_box(False)
 
             if not quiet:
                 self.offer_saved_response(value)
+
+            elif not self.warned:
+
+                messagebox.showwarning(
+                    "PPA Launcher Not Reachable",
+                    "PPA Launcher not reachable. Connect to VPN, then click "
+                    "Sync Now."
+                )
+
+            self.warned = True
 
         wait()
 
@@ -203,7 +261,7 @@ class LauncherPackages:
 
         if not messagebox.askyesno(
             "PPA Launcher Not Reachable",
-            f"{problem}\n\nSync from a saved PPA Launcher response (JSON) "
+            "PPA Launcher not reachable. Load a saved response (JSON) "
             "instead?"
         ):
             return
@@ -492,9 +550,22 @@ class PackagePicker:
         self.window = window = ctk.CTkToplevel(ui.root, fg_color=COLOR_BG)
 
         window.title(f"{oem} Packages - PPA Launcher")
-        window.geometry("1360x700")
         window.minsize(980, 460)
         window.transient(ui.root)
+
+        width = ui.place_popup(window, 1360, 700)
+
+        # Room for a location in each list: half the window, less the
+        # tick, ID, size (and Replaces) columns and the padding
+        scale = window._get_window_scaling()
+        self.scale = scale
+        self.location_room = {
+            show_env: max(
+                round(80 * scale),
+                round(width / 2 - (210 + (140 if show_env else 0)) * scale)
+            )
+            for show_env in (False, True)
+        }
 
         ctk.CTkLabel(
             window,
@@ -502,24 +573,21 @@ class PackagePicker:
             font=ui.font_card_title,
             text_color=COLOR_TEXT,
             anchor="w"
-        ).pack(fill="x", padx=20, pady=(18, 2))
+        ).pack(fill="x", padx=24, pady=(20, 2))
 
-        ctk.CTkLabel(
+        ui.wrap_label(ctk.CTkLabel(
             window,
             text="Tick the new packages on the right; the impacted package "
                  "with the same name is ticked on the left for you. When its "
                  "impacted package has another name, tick the new one, then "
-                 "its impacted one. A new package with no impacted one is a "
-                 "brand-new package (NA).",
+                 "its impacted one. A new package with no impacted one is "
+                 "brand-new (NA).",
             font=ui.font_small,
             text_color=COLOR_MUTED,
-            anchor="w",
-            justify="left",
-            wraplength=1300
-        ).pack(fill="x", padx=20, pady=(0, 10))
+            anchor="w"
+        )).pack(fill="x", padx=24, pady=(0, 12))
 
         sides = ctk.CTkFrame(window, fg_color="transparent")
-        sides.pack(fill="both", expand=True, padx=20)
 
         sides.grid_columnconfigure(0, weight=1, uniform="sides")
         sides.grid_columnconfigure(1, weight=1, uniform="sides")
@@ -563,7 +631,10 @@ class PackagePicker:
             )
 
         footer = ctk.CTkFrame(window, fg_color="transparent")
-        footer.pack(fill="x", padx=20, pady=14)
+        footer.pack(side="bottom", fill="x", padx=24, pady=16)
+
+        # After the footer, so the buttons always show
+        sides.pack(fill="both", expand=True, padx=24)
 
         ui.make_secondary_button(
             footer,
@@ -582,7 +653,7 @@ class PackagePicker:
 
         ui.make_primary_button(
             footer,
-            "Add Ticked Packages",
+            "Add Packages",
             self.add,
             width=220,
             color=COLOR_PRIMARY
@@ -672,10 +743,17 @@ class PackagePicker:
         for line, package in enumerate(packages, start=1):
 
             tick = ctk.CTkCheckBox(
-                listing, text="", width=24,
+                listing, text="", width=22,
+                checkbox_width=20,
+                checkbox_height=20,
+                corner_radius=5,
+                border_width=2,
+                border_color=COLOR_INPUT_BORDER,
+                fg_color=COLOR_PRIMARY,
+                hover_color=COLOR_PRIMARY,
                 command=self.show_summary
             )
-            tick.grid(row=line, column=0, padx=6, pady=3, sticky="n")
+            tick.grid(row=line, column=0, padx=(10, 6), pady=6)
 
             ctk.CTkLabel(
                 listing,
@@ -683,17 +761,33 @@ class PackagePicker:
                 font=ui.font_body,
                 text_color=COLOR_TEXT,
                 anchor="w"
-            ).grid(row=line, column=1, sticky="nw", padx=6, pady=3)
+            ).grid(row=line, column=1, sticky="w", padx=6, pady=6)
 
-            # Name, with its install location small underneath
+            # Name, with its install location small and grey underneath;
+            # a long location wraps instead of being cut off
+            names = ctk.CTkFrame(listing, fg_color="transparent")
+            names.grid(row=line, column=2, sticky="ew", padx=6, pady=6)
+
             ctk.CTkLabel(
-                listing,
-                text=f"{package['name']}\n{package['location']}",
-                font=ui.font_small,
+                names,
+                text=package["name"],
+                font=ui.font_body,
                 text_color=COLOR_TEXT,
                 anchor="w",
-                justify="left"
-            ).grid(row=line, column=2, sticky="w", padx=6, pady=3)
+                height=20
+            ).pack(fill="x")
+
+            # One line; a long one keeps its end: ...\PORSCHE\PAG_R34\
+            ctk.CTkLabel(
+                names,
+                text=self.fit_location(
+                    package["location"], self.location_room[show_env]
+                ),
+                font=ui.font_small,
+                text_color=COLOR_MUTED,
+                anchor="w",
+                height=16
+            ).pack(fill="x")
 
             size, unit = launcher_api.size_parts(package["size"])
 
@@ -703,7 +797,7 @@ class PackagePicker:
                 font=ui.font_body,
                 text_color=COLOR_TEXT,
                 anchor="w"
-            ).grid(row=line, column=3, sticky="nw", padx=6, pady=3)
+            ).grid(row=line, column=3, sticky="w", padx=6, pady=6)
 
             if show_env:
 
@@ -717,14 +811,41 @@ class PackagePicker:
                     width=130
                 )
 
-                replaces.grid(row=line, column=4, sticky="nw", padx=6,
-                              pady=3)
+                replaces.grid(row=line, column=4, sticky="w", padx=6,
+                              pady=6)
 
                 self.replaces_labels[package["id"]] = replaces
 
             ticks.append((tick, package))
 
         return ticks
+
+    def fit_location(self, location, room):
+        """The location as it fits in room screen pixels, its start
+        dropped for "..." when it's too long."""
+
+        font = self.ui.font_small
+
+        def width(text):
+            return font.measure(text) * self.scale
+
+        if width(location) <= room:
+            return location
+
+        low, high = 0, len(location)
+
+        # The fewest leading characters to drop
+        while low < high:
+
+            middle = (low + high) // 2
+
+            if width("..." + location[middle:]) <= room:
+                high = middle
+
+            else:
+                low = middle + 1
+
+        return "..." + location[low:]
 
     def same_name(self, package):
         """The current packages with this package's name, newest first."""

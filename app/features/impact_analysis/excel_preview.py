@@ -5,7 +5,6 @@ import customtkinter as ctk
 from app.common.theme import (
     COLOR_BG,
     COLOR_BORDER,
-    COLOR_ERROR,
     COLOR_MUTED,
     COLOR_SURFACE,
     COLOR_TEXT
@@ -32,7 +31,8 @@ WRAPPED = {"Details", "Impacted Packages", "New Package"}
 
 class ExcelPreview:
     """data: as collect_document_data returns it. missing: what still has
-    to be filled in. on_download: called by the window's Download button."""
+    to be filled in (not shown here: Download lists it). on_download:
+    called by the window's Download button."""
 
     def __init__(self, ui, data, missing, on_download):
 
@@ -42,9 +42,10 @@ class ExcelPreview:
         self.window = window = ctk.CTkToplevel(ui.root, fg_color=COLOR_BG)
 
         window.title(f"Preview - {data['file_name']}.xlsx")
-        window.geometry("1500x760")
         window.minsize(900, 420)
         window.transient(ui.root)
+
+        ui.place_popup(window, 1500, 760)
 
         ctk.CTkLabel(
             window,
@@ -52,7 +53,7 @@ class ExcelPreview:
             font=ui.font_card_title,
             text_color=COLOR_TEXT,
             anchor="w"
-        ).pack(fill="x", padx=20, pady=(18, 2))
+        ).pack(fill="x", padx=24, pady=(20, 2))
 
         packages = data["packages"]
 
@@ -63,20 +64,7 @@ class ExcelPreview:
             font=ui.font_small,
             text_color=COLOR_MUTED,
             anchor="w"
-        ).pack(fill="x", padx=20, pady=(0, 8))
-
-        if missing:
-
-            ctk.CTkLabel(
-                window,
-                text="Still to fill in before downloading:  "
-                     + "  ·  ".join(missing),
-                font=ui.font_small,
-                text_color=COLOR_ERROR,
-                anchor="w",
-                justify="left",
-                wraplength=1440
-            ).pack(fill="x", padx=20, pady=(0, 8))
+        ).pack(fill="x", padx=24, pady=(0, 12))
 
         # Scrolls both ways: the sheet is wider than the window
         outer = ctk.CTkScrollableFrame(
@@ -88,7 +76,8 @@ class ExcelPreview:
             orientation="horizontal"
         )
 
-        outer.pack(fill="both", expand=True, padx=20)
+        # Packed after the footer below, so the buttons always show
+        outer_pack = dict(fill="both", expand=True, padx=24)
 
         sheet = ctk.CTkScrollableFrame(
             outer,
@@ -103,7 +92,9 @@ class ExcelPreview:
         self.fill_sheet(sheet, data, packages)
 
         footer = ctk.CTkFrame(window, fg_color="transparent")
-        footer.pack(fill="x", padx=20, pady=14)
+        footer.pack(side="bottom", fill="x", padx=24, pady=16)
+
+        outer.pack(**outer_pack)
 
         ui.make_secondary_button(
             footer,

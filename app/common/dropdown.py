@@ -70,7 +70,9 @@ class ScrollDropdown:
         scrolls = len(values) > ROWS
         height = min(len(values), ROWS) * ROW_HEIGHT + 8
 
-        width = max(box.winfo_width(), 160)
+        # winfo_width is in screen pixels; the frames below scale their
+        # width again, so convert back to keep the list as wide as the box
+        width = max(box.winfo_width() / box._get_widget_scaling(), 140)
 
         if scrolls:
 
@@ -130,8 +132,13 @@ class ScrollDropdown:
         y = box.winfo_rooty() + box.winfo_height() + 4
 
         # Opens upwards when there's no room below
-        if y + popup.winfo_reqheight() > box.winfo_screenheight() - 40:
+        left, top, right, bottom = self.ui.work_area(box)
+
+        if y + popup.winfo_reqheight() > bottom - 8:
             y = box.winfo_rooty() - popup.winfo_reqheight() - 4
+
+        # Kept on screen at the right
+        x = max(left, min(x, right - popup.winfo_reqwidth()))
 
         popup.geometry(f"+{x}+{y}")
         popup.update()
