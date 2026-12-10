@@ -20,6 +20,26 @@ def main():
 
         return
 
+    # Sync with the PPA Launcher and exit, e.g. from Windows Task Scheduler
+    if len(sys.argv) >= 2 and sys.argv[1] == "--sync":
+
+        from app.features.impact_analysis.launcher_api import LauncherError
+        from app.features.impact_analysis.launcher_packages import sync_now
+
+        try:
+            found = sync_now()
+
+        except LauncherError as e:
+
+            print(e)
+
+            sys.exit(1)
+
+        for oem, count in found.items():
+            print(f"{oem}: {count} new change{'s' if count != 1 else ''}")
+
+        return
+
     root = ctk.CTk()
 
     # Same cap as the standalone Document Finder, so its classic Tk

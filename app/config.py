@@ -60,6 +60,18 @@ ADO_WORKITEM_URL = (
 LAUNCHER_NAME = "PPA Launcher - Server_Home"
 LAUNCHER_URL = "https://launcher.mx.adient.com/index.html"
 
+# Every client application and its packages, as the Launcher has them now
+# (needs the Adient VPN); fills the impact analysis' packages
+LAUNCHER_API_URL = (
+    "https://launcher.mx.adient.com/rest/myservice/v1v1/R1/abhasma1"
+)
+
+# Each OEM's packages at the last sync and every change seen since
+LAUNCHER_HISTORY_FILE = os.path.join(APP_DIR, "data", "launcher_sync.json")
+
+# While the app is open it syncs with the Launcher this often (minutes)
+LAUNCHER_SYNC_MINUTES = 15
+
 # Shown in the title bar and the sidebar
 APP_NAME = "OEM DocHub"
 APP_TAGLINE = "OEM Documentation"

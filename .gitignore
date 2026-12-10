@@ -8,6 +8,7 @@ dist/
 # Generated at runtime
 output/
 temp/
+data/
 
 # Built app and archives
 *.exe

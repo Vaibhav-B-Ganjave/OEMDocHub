@@ -1,7 +1,8 @@
-"""Impact Analysis: builds the impact analysis workbook in two steps.
+"""Impact Analysis: builds the impact analysis workbook on one page.
 
-Step 1 holds what's the same on every row (OEM, CAD, release) and the user
-stories; step 2 lists each impacted package against its user story.
+Only the user stories (with their OEM, CAD and VDI) are typed. Picking an
+OEM brings its changed packages from the PPA Launcher, listed one line each
+under the stories; Edit opens a package's fields when one needs changing.
 """
 
 import os
@@ -42,26 +43,23 @@ from app.features.impact_analysis.impact_helpers import (
     story_label,
     file_name_suggestions
 )
+from app.features.impact_analysis.launcher_api import environment_text
+from app.features.impact_analysis.launcher_packages import LauncherPackages
 from app.features.release_notes.feature import OEM_OPTIONS
 from app.features.release_notes.release_helpers import split_user_story
 
 
-STEPS = [
-    ("impact_details", "Release & Stories"),
-    ("impact_packages", "Impacted Packages")
-]
+PAGE = "impact"
 
-# Rows when the pages first open
+# Story rows when the page first opens
 INITIAL_STORY_ROWS = 2
-INITIAL_PACKAGE_ROWS = 1
 
 
 class ImpactAnalysisFeature(Feature):
 
-    key = "impact"
+    key = PAGE
     title = "Impact Analysis"
     icon = ICON_ANALYSIS
-    steps = STEPS
     home_hint = "Packages per story"
 
     def __init__(self, ui):
@@ -74,10 +72,18 @@ class ImpactAnalysisFeature(Feature):
         # User Story list labels the packages last showed
         self.shown_labels = None
 
+        self.launcher = LauncherPackages(self)
+
     def build(self):
 
-        self.create_details_page()
-        self.create_packages_page()
+        page = self.ui.make_scroll_page(PAGE)
+
+        self.create_header(page)
+        self.create_details(page)
+        self.create_packages(page)
+
+        # Once the window is up
+        self.ui.root.after(2000, self.launcher.start)
 
     def refresh(self):
 
@@ -118,14 +124,18 @@ class ImpactAnalysisFeature(Feature):
         if self.totals_label.cget("text") != totals:
             self.totals_label.configure(text=totals)
 
-        self.ui.nav_items["impact_details"]["done"] = bool(
+        # Only while there are no packages
+        if self.package_rows and self.empty_note.winfo_manager():
+            self.empty_note.pack_forget()
+
+        elif not self.package_rows and not self.empty_note.winfo_manager():
+            self.empty_note.pack(fill="x", before=self.package_list)
+
+        self.ui.nav_items[PAGE]["done"] = bool(
             self.release.get().strip()
             and stories
             and not self.story_problems()
-        )
-
-        self.ui.nav_items["impact_packages"]["done"] = bool(
-            self.package_rows
+            and self.package_rows
             and not self.package_problems(self.package_rows)
         )
 
@@ -222,22 +232,44 @@ class ImpactAnalysisFeature(Feature):
         ).grid(row=row, column=column, sticky="w", padx=padx, pady=(0, 4))
 
     # ===========================
-    # STEP 1 - RELEASE & STORIES
+    # RELEASE & STORIES
     # ===========================
 
-    def create_details_page(self):
+    def create_header(self, page):
 
-        page = self.ui.make_page(
-            "impact_details",
-            1,
-            "Release & Stories",
-            STEPS
+        header = ctk.CTkFrame(
+            page,
+            fg_color=COLOR_SURFACE,
+            border_color=COLOR_BORDER,
+            border_width=1,
+            corner_radius=14
         )
+
+        header.pack(fill="x", pady=(0, CARD_GAP))
+
+        ctk.CTkLabel(
+            header,
+            text="Impact Analysis",
+            font=self.ui.font_page_title,
+            text_color=COLOR_TEXT,
+            anchor="w"
+        ).pack(fill="x", padx=28, pady=(20, 2))
+
+        ctk.CTkLabel(
+            header,
+            text="Paste the user stories and pick their OEM. Everything else "
+                 "comes from the PPA Launcher.",
+            font=self.ui.font_body,
+            text_color=COLOR_MUTED,
+            anchor="w"
+        ).pack(fill="x", padx=28, pady=(0, 20))
+
+    def create_details(self, page):
 
         card, body = self.ui.make_card(
             page,
             "Release",
-            "The same on every row of the impact analysis"
+            "Filled from the PPA Launcher's release notes; change it if needed"
         )
 
         card.pack(fill="x", pady=(0, CARD_GAP))
@@ -290,7 +322,7 @@ class ImpactAnalysisFeature(Feature):
             chip="  0 user stories  "
         )
 
-        card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
+        card.pack(fill="x", pady=(0, CARD_GAP))
 
         self.story_grid = ctk.CTkFrame(body, fg_color="transparent")
         self.story_grid.pack(fill="x")
@@ -321,11 +353,6 @@ class ImpactAnalysisFeature(Feature):
             width=170
         ).pack(anchor="w", pady=(12, 0))
 
-        self.ui.make_page_footer(
-            page,
-            next_key="impact_packages"
-        )
-
     def add_story_row(self, layout=True):
 
         grid = self.story_grid
@@ -340,11 +367,13 @@ class ImpactAnalysisFeature(Feature):
             "vdi": self.make_switch(grid, "Yes")
         }
 
+        # Picking an OEM gets its packages from the PPA Launcher
         row["oem_shell"], row["oem"] = self.make_combobox(
             grid,
             OEM_EXTRA + OEM_OPTIONS,
             width=120,
-            editable=True
+            editable=True,
+            command=self.launcher.oem_picked
         )
 
         row["cad_shell"], row["cad"] = self.make_combobox(
@@ -462,6 +491,20 @@ class ImpactAnalysisFeature(Feature):
 
         return split_user_story(row["story"].get())
 
+    def story_oems(self):
+        """Each OEM picked for a story, once, in order ("All" isn't one)."""
+
+        oems = []
+
+        for row in self.story_rows:
+
+            oem = row["oem"].get().strip()
+
+            if oem and oem not in OEM_EXTRA and oem not in oems:
+                oems.append(oem)
+
+        return oems
+
     # ===========================
     # FILE NAME
     # ===========================
@@ -506,50 +549,63 @@ class ImpactAnalysisFeature(Feature):
         return name or file_name_suggestions(self.release.get().strip())[0]
 
     # ===========================
-    # STEP 2 - IMPACTED PACKAGES
+    # IMPACTED PACKAGES
     # ===========================
 
-    def create_packages_page(self):
-
-        page = self.ui.make_page(
-            "impact_packages",
-            2,
-            "Impacted Packages",
-            STEPS
-        )
+    def create_packages(self, page):
 
         card, body, self.package_chip = self.ui.make_card(
             page,
             "Impacted Packages",
-            chip="  0 packages  ",
-            compact=True
+            "From the PPA Launcher. Check each package's user story and "
+            "Predeployable; Edit opens its details",
+            chip="  0 packages  "
         )
 
-        card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
+        card.pack(fill="x", pady=(0, CARD_GAP))
 
-        ctk.CTkLabel(
+        self.launcher.add_environment_picker(body).pack(fill="x",
+                                                        pady=(0, 10))
+
+        self.launcher.add_status_label(body).pack(fill="x", pady=(0, 10))
+
+        self.empty_note = ctk.CTkLabel(
             body,
-            text="One block per package: the package as it is now, and the "
-                 "new one replacing it. Leave Current empty for a brand-new "
-                 "package (shown as NA), and New Location empty when it "
-                 "doesn't move.",
-            font=self.ui.font_small,
+            text="No packages yet. Paste the user stories and pick their "
+                 "OEM: its changed packages come from the PPA Launcher.",
+            font=self.ui.font_body,
             text_color=COLOR_MUTED,
             anchor="w"
-        ).pack(fill="x", pady=(0, 10))
+        )
+
+        self.empty_note.pack(fill="x")
 
         self.package_list = ctk.CTkFrame(body, fg_color="transparent")
         self.package_list.pack(fill="x")
 
-        for _ in range(INITIAL_PACKAGE_ROWS):
-            self.add_package_row(focus=False)
+        buttons = ctk.CTkFrame(body, fg_color="transparent")
+        buttons.pack(fill="x", pady=(12, 0))
 
         self.ui.make_secondary_button(
-            body,
-            "+  Add Package",
+            buttons,
+            "⟳  Sync Now",
+            lambda: self.launcher.sync(quiet=False),
+            width=150
+        ).pack(side="left")
+
+        self.ui.make_secondary_button(
+            buttons,
+            "Choose Packages...",
+            self.launcher.choose_packages,
+            width=180
+        ).pack(side="left", padx=(10, 0))
+
+        self.ui.make_secondary_button(
+            buttons,
+            "+  Add by Hand",
             self.add_package_row,
-            width=170
-        ).pack(anchor="w", pady=(12, 0))
+            width=150
+        ).pack(side="left", padx=(10, 0))
 
         # Totals, as the yellow rows under the table
 
@@ -570,12 +626,6 @@ class ImpactAnalysisFeature(Feature):
         footer = ctk.CTkFrame(page, fg_color="transparent")
         footer.pack(fill="x")
 
-        self.ui.make_secondary_button(
-            footer,
-            "←  Back",
-            lambda: self.ui.show_page("impact_details")
-        ).pack(side="left")
-
         self.ui.make_primary_button(
             footer,
             "Download Excel",
@@ -583,7 +633,9 @@ class ImpactAnalysisFeature(Feature):
             width=220
         ).pack(side="right")
 
-    def add_package_row(self, focus=True):
+    def add_package_row(self, focus=True, expanded=True):
+        """One package: a summary line, and its fields below when expanded
+        (always for one added by hand; on Edit for one from the Launcher)."""
 
         block = ctk.CTkFrame(
             self.package_list,
@@ -593,75 +645,104 @@ class ImpactAnalysisFeature(Feature):
             corner_radius=10
         )
 
-        block.pack(fill="x", pady=(0, 10))
+        block.pack(fill="x", pady=(0, 8))
 
         inner = ctk.CTkFrame(block, fg_color="transparent")
-        inner.pack(fill="x", padx=14, pady=12)
+        inner.pack(fill="x", padx=14, pady=10)
 
-        row = {"block": block}
+        row = {"block": block, "expanded": False}
 
-        # Line 1: package, its user story, predeployable, remove
+        # Summary line: package, its user story, predeployable, edit, remove
 
         head = ctk.CTkFrame(inner, fg_color="transparent")
         head.pack(fill="x")
 
-        head.grid_columnconfigure(1, weight=2)
-        head.grid_columnconfigure(2, weight=3)
+        head.grid_columnconfigure(1, weight=1)
 
-        # Package name, with what it becomes in Impact Description beside it
-        name_heading = ctk.CTkFrame(head, fg_color="transparent", height=24)
-        name_heading.grid(row=0, column=1, sticky="ew", pady=(0, 4))
+        row["badge"] = self.make_badge(head)
+        row["badge"].grid(row=0, column=0, rowspan=2, padx=(0, 12))
 
-        # Fixed size, so a long preview never widens the column and every
-        # package's boxes line up
-        name_heading.pack_propagate(False)
-
-        ctk.CTkLabel(
-            name_heading,
-            text="Package Name",
+        row["summary_name"] = ctk.CTkLabel(
+            head,
+            text="",
             font=self.ui.font_label,
-            text_color=COLOR_TEXT
-        ).pack(side="left")
+            text_color=COLOR_TEXT,
+            anchor="w"
+        )
 
-        row["preview"] = ctk.CTkLabel(
-            name_heading,
+        row["summary_name"].grid(row=0, column=1, sticky="w")
+
+        row["summary_detail"] = ctk.CTkLabel(
+            head,
             text="",
             font=self.ui.font_small,
             text_color=COLOR_MUTED,
             anchor="w"
         )
 
-        row["preview"].pack(side="left", padx=(10, 0))
-
-        self.column_heading(head, "User Story", 0, 2, padx=(12, 0))
-        self.column_heading(head, "Predeployable?", 0, 3, padx=(12, 0))
-
-        row["badge"] = self.make_badge(head)
-        row["badge"].grid(row=1, column=0, padx=(0, 12))
-
-        row["name"] = self.ui.make_entry(head, "e.g. PAG_R34")
-        row["name"].grid(row=1, column=1, sticky="ew")
+        row["summary_detail"].grid(row=1, column=1, sticky="w")
 
         story_shell, row["story"] = self.make_combobox(
             head,
             [],
+            width=300,
             command=lambda value, r=row: self.on_story_selected(r, value)
         )
 
-        story_shell.grid(row=1, column=2, sticky="ew", padx=(12, 0))
+        story_shell.grid(row=0, column=2, rowspan=2, padx=(12, 0))
 
         row["predeployable"] = self.make_switch(head, "No")
-        row["predeployable"].grid(row=1, column=3, padx=(12, 0))
+        row["predeployable"].grid(row=0, column=3, rowspan=2, padx=(12, 0))
+
+        row["edit"] = self.ui.make_secondary_button(
+            head,
+            "Edit",
+            lambda r=row: self.set_expanded(r, not r["expanded"]),
+            width=80
+        )
+
+        row["edit"].grid(row=0, column=4, rowspan=2, padx=(10, 0))
 
         self.make_remove_button(
             head,
             lambda r=row: self.remove_package_row(r)
-        ).grid(row=1, column=4, padx=(10, 0))
+        ).grid(row=0, column=5, rowspan=2, padx=(10, 0))
 
-        # Lines 2 and 3: the package now, and the new one
+        # Details: name, the package now and the new one
 
-        versions = ctk.CTkFrame(inner, fg_color="transparent")
-        versions.pack(fill="x", pady=(12, 0))
+        details = ctk.CTkFrame(inner, fg_color="transparent")
+
+        row["details"] = details
+
+        name_line = ctk.CTkFrame(details, fg_color="transparent")
+        name_line.pack(fill="x", pady=(12, 0))
+
+        ctk.CTkLabel(
+            name_line,
+            text="Package Name",
+            width=116,
+            font=self.ui.font_label,
+            text_color=COLOR_TEXT,
+            anchor="w"
+        ).pack(side="left", padx=(44, 0))
+
+        row["name"] = self.ui.make_entry(name_line, "e.g. PAG_R34")
+        row["name"].configure(width=240)
+        row["name"].pack(side="left")
+
+        # What the name becomes in Impact Description
+        row["preview"] = ctk.CTkLabel(
+            name_line,
+            text="",
+            font=self.ui.font_small,
+            text_color=COLOR_MUTED,
+            anchor="w"
+        )
+
+        row["preview"].pack(side="left", padx=(12, 0))
+
+        versions = ctk.CTkFrame(details, fg_color="transparent")
+        versions.pack(fill="x", pady=(10, 0))
 
         versions.grid_columnconfigure(4, weight=1)
 
@@ -729,6 +810,8 @@ class ImpactAnalysisFeature(Feature):
 
         self.number_packages()
 
+        self.set_expanded(row, expanded)
+
         self.shown_labels = None
 
         if focus:
@@ -736,23 +819,27 @@ class ImpactAnalysisFeature(Feature):
 
         return row
 
+    def set_expanded(self, row, expanded):
+
+        row["expanded"] = expanded
+
+        if expanded:
+            row["details"].pack(fill="x")
+
+        else:
+            row["details"].pack_forget()
+
+        row["edit"].configure(text="Done" if expanded else "Edit")
+
     def remove_package_row(self, row):
-
-        if len(self.package_rows) == 1:
-
-            for field in ("name", "old_id", "old_size", "old_location",
-                          "new_id", "new_size", "new_location"):
-                row[field].delete(0, "end")
-
-            row["predeployable"].set("No")
-
-            return
 
         row["block"].destroy()
 
         self.package_rows.remove(row)
 
         self.number_packages()
+
+        self.shown_labels = None
 
     def number_packages(self):
 
@@ -787,6 +874,58 @@ class ImpactAnalysisFeature(Feature):
             if row["preview"].cget("text") != text:
                 row["preview"].configure(text=text)
 
+            self.update_summary(row)
+
+    def update_summary(self, row):
+        """The package's line: Updated PAG_R34 / 64993 (24.79 MB) → 66492
+        (25.56 MB); what's missing in red."""
+
+        name = row["name"].get().strip()
+
+        def version(prefix):
+
+            package_id = row[f"{prefix}_id"].get().strip()
+            size = row[f"{prefix}_size"].get().strip()
+
+            if not package_id:
+                return ""
+
+            return package_id + (
+                f" ({size} {row[f'{prefix}_unit'].get()})" if size else ""
+            )
+
+        old, new = version("old"), version("new")
+
+        title = (
+            impact_description(name, new_package=not self.has_old(row))
+            if name else "New package - click Edit to fill it in"
+        )
+
+        problems = self.package_problems([row])
+
+        detail = (
+            "Missing: " + ", ".join(
+                problem.split(": ", 1)[-1] for problem in problems
+            )
+            if problems
+            else f"{old or 'NA (new package)'}  →  {new}"
+        )
+
+        # Which of DEV, QA and PROD the Launcher offers it in
+        launcher_package = row.get("launcher_package")
+
+        if launcher_package and "envs" in launcher_package:
+            detail += "   ·   " + environment_text(launcher_package["envs"])
+
+        color = COLOR_ERROR if problems else COLOR_MUTED
+
+        if row["summary_name"].cget("text") != title:
+            row["summary_name"].configure(text=title)
+
+        if row["summary_detail"].cget("text") != detail \
+                or row["summary_detail"].cget("text_color") != color:
+            row["summary_detail"].configure(text=detail, text_color=color)
+
     def update_story_choices(self):
         """Keeps each package's User Story list in step with step 1."""
 
@@ -798,6 +937,8 @@ class ImpactAnalysisFeature(Feature):
             return
 
         self.shown_labels = labels
+
+        self.launcher.stories_changed()
 
         for package in self.package_rows:
 
@@ -822,7 +963,11 @@ class ImpactAnalysisFeature(Feature):
         labels = [story_label(*self.story_parts(story)) for story in filled]
 
         if value in labels:
+
             row["story_row"] = filled[labels.index(value)]
+
+            # Picked by hand: stays with this story
+            row["launcher_oem"] = None
 
     # ===========================
     # DOWNLOAD
@@ -860,7 +1005,19 @@ class ImpactAnalysisFeature(Feature):
 
         packages = []
 
-        for row in self.package_rows:
+        filled = self.filled_stories()
+
+        def story_order(row):
+
+            for number, story in enumerate(filled):
+
+                if story is row["story_row"]:
+                    return number
+
+            return len(filled)
+
+        # Grouped by user story, in the order of the stories
+        for row in sorted(self.package_rows, key=story_order):
 
             story_row = row["story_row"]
 
@@ -973,6 +1130,9 @@ class ImpactAnalysisFeature(Feature):
             )
 
             return
+
+        # The next release's packages are compared with these
+        self.launcher.remember_release(data["release"])
 
         if messagebox.askyesno(
             "Impact Analysis Created",
