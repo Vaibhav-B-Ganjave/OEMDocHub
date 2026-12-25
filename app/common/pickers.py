@@ -1,4 +1,4 @@
-"""Date and time fields that open a picker, so nothing has to be typed."""
+"""Date fields that open a picker, so nothing has to be typed."""
 
 import calendar
 import tkinter as tk
@@ -18,31 +18,16 @@ from app.common.theme import (
     COLOR_PRIMARY,
     COLOR_PRIMARY_HOVER,
     COLOR_PRIMARY_SOFT,
-    ICON_CALENDAR,
-    ICON_CLOCK
+    ICON_CALENDAR
 )
 
 
 WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
 
-HOURS = list(range(1, 13))
-MINUTES = list(range(0, 60, 5))
-
-# Time picker columns: rows shown at once, and each row's height
-COLUMN_ROWS = 5
-ROW_HEIGHT = 34
-
-
 def format_day(day):
     """Thu, 26 Nov 2026 - day and month can't be mixed up."""
 
     return f"{day:%a}, {day.day} {day:%b %Y}"
-
-
-def format_clock(hour, minute):
-    """8:00 AM from a 24-hour hour."""
-
-    return f"{hour % 12 or 12}:{minute:02d} {'AM' if hour < 12 else 'PM'}"
 
 
 class PopupField(ctk.CTkFrame):
@@ -426,187 +411,3 @@ class DatePicker(PopupField):
         self.close()
 
         self.set(day)
-
-
-class TimePicker(PopupField):
-    """A time field with hour, minute and AM / PM columns."""
-
-    icon_text = ICON_CLOCK
-
-    def __init__(self, parent, ui, hour=8, minute=0, command=None):
-
-        super().__init__(parent, ui, "Pick a time", command)
-
-        self.hour = hour
-        self.minute = minute
-
-        self.show_text(format_clock(hour, minute))
-
-    def get(self):
-        """(hour 0-23, minute)."""
-
-        return self.hour, self.minute
-
-    def set(self, hour, minute):
-
-        self.hour = hour
-        self.minute = minute
-
-        self.show_text(format_clock(hour, minute))
-
-        if self.popup:
-            self.show_choices()
-
-        if self.command:
-            self.command(hour, minute)
-
-    def build_popup(self, body):
-
-        # Hour, minute and AM / PM side by side, like the Windows clock
-
-        columns = ctk.CTkFrame(body, fg_color="transparent")
-        columns.pack()
-
-        self.hour_buttons, self.hour_list = self.choice_column(
-            columns, 0, "Hour", HOURS, str, self.pick_hour
-        )
-
-        self.minute_buttons, self.minute_list = self.choice_column(
-            columns, 1, "Minute", MINUTES, lambda m: f"{m:02d}",
-            self.pick_minute
-        )
-
-        self.half_buttons, _ = self.choice_column(
-            columns, 2, "AM / PM", ["AM", "PM"], str, self.pick_half,
-            scroll=False
-        )
-
-        foot = ctk.CTkFrame(body, fg_color="transparent")
-        foot.pack(fill="x", pady=(10, 0))
-
-        ctk.CTkButton(
-            foot,
-            text="Done",
-            width=80,
-            height=30,
-            corner_radius=6,
-            fg_color=COLOR_PRIMARY,
-            hover_color=COLOR_PRIMARY_HOVER,
-            text_color="white",
-            font=self.ui.font_badge,
-            command=self.close
-        ).pack(side="right")
-
-        self.show_choices()
-
-    def choice_column(self, parent, column, title, values, label, command,
-                      scroll=True):
-        """A titled column of buttons; scrolls when it's long."""
-
-        ctk.CTkLabel(
-            parent,
-            text=title,
-            font=self.ui.font_tiny,
-            text_color=COLOR_MUTED,
-            height=22
-        ).grid(row=0, column=column, padx=6)
-
-        if scroll:
-
-            holder = ctk.CTkScrollableFrame(
-                parent,
-                width=60,
-                height=COLUMN_ROWS * ROW_HEIGHT,
-                fg_color=COLOR_INPUT_BG,
-                corner_radius=8,
-                scrollbar_button_color=COLOR_BORDER,
-                scrollbar_button_hover_color=COLOR_INPUT_BORDER
-            )
-
-        else:
-
-            holder = ctk.CTkFrame(
-                parent,
-                width=76,
-                fg_color=COLOR_INPUT_BG,
-                corner_radius=8
-            )
-
-        holder.grid(row=1, column=column, sticky="n", padx=6)
-
-        buttons = {}
-
-        for value in values:
-
-            button = ctk.CTkButton(
-                holder,
-                text=label(value),
-                width=56,
-                height=ROW_HEIGHT - 4,
-                corner_radius=6,
-                border_width=0,
-                font=self.ui.font_body,
-                command=lambda v=value: command(v)
-            )
-
-            button.pack(padx=4, pady=2)
-
-            buttons[value] = button
-
-        return buttons, holder if scroll else None
-
-    def before_show(self):
-
-        # Opens with the picked hour and minute already in view
-        self.scroll_to_choices()
-
-    def scroll_to_choices(self):
-
-        if not self.popup:
-            return
-
-        for holder, values, chosen in (
-            (self.hour_list, HOURS, self.hour % 12 or 12),
-            (self.minute_list, MINUTES, self.minute)
-        ):
-
-            index = values.index(chosen) if chosen in values else 0
-
-            # The picked one sits in the middle of the column
-            first = max(0, index - COLUMN_ROWS // 2)
-
-            holder._parent_canvas.yview_moveto(first / len(values))
-
-    def show_choices(self):
-
-        current_half = "AM" if self.hour < 12 else "PM"
-
-        for buttons, chosen in (
-            (self.hour_buttons, self.hour % 12 or 12),
-            (self.minute_buttons, self.minute),
-            (self.half_buttons, current_half)
-        ):
-
-            for value, button in buttons.items():
-
-                picked = value == chosen
-
-                button.configure(
-                    fg_color=COLOR_PRIMARY if picked else COLOR_INPUT_BG,
-                    hover_color=COLOR_PRIMARY_HOVER if picked
-                    else COLOR_PRIMARY_SOFT,
-                    text_color="white" if picked else COLOR_TEXT
-                )
-
-    def pick_hour(self, hour):
-
-        # Keeps AM / PM as it was
-        self.set(hour % 12 + (12 if self.hour >= 12 else 0), self.minute)
-
-    def pick_minute(self, minute):
-
-        self.set(self.hour, minute)
-
-    def pick_half(self, half):
-
-        self.set(self.hour % 12 + (12 if half == "PM" else 0), self.minute)

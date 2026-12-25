@@ -51,7 +51,14 @@ from app.features.release_notes.feature import OEM_OPTIONS
 from app.features.release_notes.release_helpers import split_user_story
 
 
-PAGE = "impact"
+# Step 1: the release and its user stories; step 2: their packages
+DETAILS_PAGE = "impact_details"
+PACKAGES_PAGE = "impact_packages"
+
+STEPS = [
+    (DETAILS_PAGE, "Release & User Stories"),
+    (PACKAGES_PAGE, "Impacted Packages")
+]
 
 # Story rows when the page first opens
 INITIAL_STORY_ROWS = 2
@@ -65,10 +72,11 @@ FIELD_LABEL_WIDTH = 210
 
 class ImpactAnalysisFeature(Feature):
 
-    key = PAGE
+    key = "impact"
     title = "Impact Analysis"
     icon = ICON_ANALYSIS
     home_hint = "Packages per story"
+    steps = STEPS
 
     def __init__(self, ui):
 
@@ -87,10 +95,24 @@ class ImpactAnalysisFeature(Feature):
 
     def build(self):
 
-        page = self.ui.make_scroll_page(PAGE)
+        page = self.ui.make_page(
+            DETAILS_PAGE,
+            1,
+            "Release & User Stories",
+            STEPS
+        )
 
-        self.create_header(page)
         self.create_details(page)
+
+        self.ui.make_page_footer(page, next_key=PACKAGES_PAGE)
+
+        page = self.ui.make_page(
+            PACKAGES_PAGE,
+            2,
+            "Impacted Packages",
+            STEPS
+        )
+
         self.create_packages(page)
 
         # Once the window is up
@@ -144,11 +166,14 @@ class ImpactAnalysisFeature(Feature):
         elif not self.package_rows and not self.empty_note.winfo_manager():
             self.empty_note.pack(fill="x", before=self.package_list)
 
-        self.ui.nav_items[PAGE]["done"] = bool(
+        self.ui.nav_items[DETAILS_PAGE]["done"] = bool(
             self.release.get().strip()
             and stories
             and not self.story_problems()
-            and self.package_rows
+        )
+
+        self.ui.nav_items[PACKAGES_PAGE]["done"] = bool(
+            self.package_rows
             and not self.package_problems(self.package_rows)
         )
 
@@ -265,16 +290,6 @@ class ImpactAnalysisFeature(Feature):
     # RELEASE & STORIES
     # ===========================
 
-    def create_header(self, page):
-
-        ctk.CTkLabel(
-            page,
-            text="Impact Analysis",
-            font=self.ui.font_page_title,
-            text_color=COLOR_TEXT,
-            anchor="w"
-        ).pack(fill="x", padx=4, pady=(0, 12))
-
     def create_details(self, page):
 
         card, body = self.ui.make_card(
@@ -332,7 +347,7 @@ class ImpactAnalysisFeature(Feature):
             compact=True
         )
 
-        card.pack(fill="x", pady=(0, CARD_GAP))
+        card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
 
         self.story_grid = ctk.CTkFrame(body, fg_color="transparent")
         self.story_grid.pack(fill="x")
@@ -663,7 +678,7 @@ class ImpactAnalysisFeature(Feature):
             compact=True
         )
 
-        card.pack(fill="x", pady=(0, CARD_GAP))
+        card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
 
         # Actions first, then how the last sync went
         buttons = ctk.CTkFrame(body, fg_color="transparent")
@@ -744,6 +759,13 @@ class ImpactAnalysisFeature(Feature):
 
         bar.pack(fill="x")
 
+        self.ui.make_secondary_button(
+            bar,
+            "←  Back",
+            lambda: self.ui.show_page(DETAILS_PAGE),
+            width=120
+        ).pack(side="left", padx=(20, 0), pady=14)
+
         self.totals_label = ctk.CTkLabel(
             bar,
             text="",
@@ -753,22 +775,16 @@ class ImpactAnalysisFeature(Feature):
         )
 
         self.totals_label.pack(side="left", fill="x", expand=True,
-                               padx=(28, 12), pady=18)
+                               padx=(16, 12), pady=18)
 
+        # The sheet is always seen before it's downloaded: Download is in
+        # the preview
         self.ui.make_primary_button(
-            bar,
-            "Download Excel",
-            self.download_excel,
-            width=190
-        ).pack(side="right", padx=(0, 20), pady=14)
-
-        # The sheet as it will be downloaded, first
-        self.ui.make_secondary_button(
             bar,
             "Preview Excel",
             self.preview_excel,
-            width=160
-        ).pack(side="right", padx=(0, 10), pady=14)
+            width=190
+        ).pack(side="right", padx=(0, 20), pady=14)
 
     def add_package_row(self, focus=True, expanded=True):
         """One package: a summary line, and its fields below when expanded

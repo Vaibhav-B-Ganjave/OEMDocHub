@@ -1,5 +1,7 @@
 """The impact analysis as the workbook will show it, before downloading."""
 
+import tkinter as tk
+
 import customtkinter as ctk
 
 from app.common.theme import (
@@ -66,30 +68,64 @@ class ExcelPreview:
             anchor="w"
         ).pack(fill="x", padx=24, pady=(0, 12))
 
-        # Scrolls both ways: the sheet is wider than the window
-        outer = ctk.CTkScrollableFrame(
+        # The sheet scrolls either way, each scrollbar only when needed
+        outer = ctk.CTkFrame(
             window,
             fg_color=COLOR_SURFACE,
             border_color=COLOR_BORDER,
             border_width=1,
-            corner_radius=10,
-            orientation="horizontal"
+            corner_radius=10
         )
 
         # Packed after the footer below, so the buttons always show
         outer_pack = dict(fill="both", expand=True, padx=24)
 
-        sheet = ctk.CTkScrollableFrame(
+        outer.grid_rowconfigure(0, weight=1)
+        outer.grid_columnconfigure(0, weight=1)
+
+        self.view = tk.Canvas(
             outer,
-            fg_color=COLOR_SURFACE,
-            corner_radius=0,
-            width=sum(self.width(w) for _, w in HEADINGS) + 30,
-            height=520
+            width=1,
+            height=1,
+            bg=COLOR_SURFACE,
+            highlightthickness=0,
+            borderwidth=0
         )
 
-        sheet.pack(fill="both", expand=True)
+        # The same space on every side of the sheet
+        self.view.grid(row=0, column=0, sticky="nsew", padx=8, pady=8)
+
+        self.down_bar = ctk.CTkScrollbar(
+            outer,
+            orientation="vertical",
+            command=self.view.yview
+        )
+
+        self.side_bar = ctk.CTkScrollbar(
+            outer,
+            orientation="horizontal",
+            command=self.view.xview
+        )
+
+        self.view.configure(
+            yscrollcommand=self.down_bar.set,
+            xscrollcommand=self.side_bar.set
+        )
+
+        sheet = tk.Frame(self.view, bg=COLOR_SURFACE)
+
+        self.sheet = sheet
+
+        self.view.create_window(0, 0, window=sheet, anchor="nw")
 
         self.fill_sheet(sheet, data, packages)
+
+        sheet.bind("<Configure>", lambda e: self.fit())
+        self.view.bind("<Configure>", lambda e: self.fit())
+
+        # Wheel scrolls down; Shift + wheel scrolls sideways
+        window.bind("<MouseWheel>", lambda e: self.scroll(e, "y"))
+        window.bind("<Shift-MouseWheel>", lambda e: self.scroll(e, "x"))
 
         footer = ctk.CTkFrame(window, fg_color="transparent")
         footer.pack(side="bottom", fill="x", padx=24, pady=16)
@@ -112,6 +148,51 @@ class ExcelPreview:
         download.pack(side="right")
 
         window.after(50, self.focus)
+
+    def fit(self):
+        """Shows each scrollbar only when the sheet doesn't fit that way."""
+
+        view, sheet = self.view, self.sheet
+
+        wide = sheet.winfo_reqwidth()
+        tall = sheet.winfo_reqheight()
+
+        view.configure(scrollregion=(0, 0, wide, tall))
+
+        for bar, needed, place in (
+            (self.down_bar, tall > view.winfo_height(),
+             dict(row=0, column=1, sticky="ns", padx=(0, 6), pady=8)),
+            (self.side_bar, wide > view.winfo_width(),
+             dict(row=1, column=0, sticky="ew", padx=8, pady=(0, 6)))
+        ):
+
+            if needed and not bar.winfo_manager():
+                bar.grid(**place)
+
+            elif not needed and bar.winfo_manager():
+                bar.grid_remove()
+
+        # Nothing to scroll: back to the start
+        if tall <= view.winfo_height():
+            view.yview_moveto(0)
+
+        if wide <= view.winfo_width():
+            view.xview_moveto(0)
+
+    def scroll(self, event, way):
+
+        bar = self.down_bar if way == "y" else self.side_bar
+
+        if not bar.winfo_manager():
+            return
+
+        step = -1 if event.delta > 0 else 1
+
+        if way == "y":
+            self.view.yview_scroll(step, "units")
+
+        else:
+            self.view.xview_scroll(step, "units")
 
     @staticmethod
     def width(chars):

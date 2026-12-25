@@ -508,19 +508,17 @@ class LauncherPackages:
                 for row in self.feature.package_rows
             }
 
-            def newest_first(found):
-                return sorted(found, key=lambda p: -int_or_zero(p["id"]))
-
-            # PROD is what users have now; DEV holds the next version
-            current = newest_first(
+            # PROD is what users have now; DEV holds the next version.
+            # The picker lists both largest ID first
+            current = [
                 p for p in packages.values() if "PROD" in p.get("envs", [])
-            )
+            ]
 
-            new = newest_first(
+            new = [
                 p for p in packages.values()
                 if p["id"] not in shown
                 and "DEV" in p.get("envs", [])
-            )
+            ]
 
             pairs = PackagePicker(self.ui, oem, current, new).result
 
@@ -546,6 +544,15 @@ class PackagePicker:
 
         self.ui = ui
         self.result = []
+
+        # Largest ID (newest) first in both lists
+        current, new = (
+            sorted(found, key=lambda p: -int_or_zero(p["id"]))
+            for found in (current, new)
+        )
+
+        # Each list's rows: [(package, tick, widgets)], for the search
+        self.rows = {}
 
         self.window = window = ctk.CTkToplevel(ui.root, fg_color=COLOR_BG)
 
@@ -573,19 +580,16 @@ class PackagePicker:
             font=ui.font_card_title,
             text_color=COLOR_TEXT,
             anchor="w"
-        ).pack(fill="x", padx=24, pady=(20, 2))
+        ).pack(fill="x", padx=24, pady=(20, 12))
 
-        ui.wrap_label(ctk.CTkLabel(
+        self.search = ui.make_entry(
             window,
-            text="Tick the new packages on the right; the impacted package "
-                 "with the same name is ticked on the left for you. When its "
-                 "impacted package has another name, tick the new one, then "
-                 "its impacted one. A new package with no impacted one is "
-                 "brand-new (NA).",
-            font=ui.font_small,
-            text_color=COLOR_MUTED,
-            anchor="w"
-        )).pack(fill="x", padx=24, pady=(0, 12))
+            "Search both lists by ID, name or location"
+        )
+
+        self.search.pack(fill="x", padx=24, pady=(0, 12))
+
+        self.search.bind("<KeyRelease>", lambda e: self.filter_rows())
 
         sides = ctk.CTkFrame(window, fg_color="transparent")
 
@@ -711,6 +715,11 @@ class PackagePicker:
         if column == 0:
             self.current_listing = listing
 
+        else:
+            self.new_listing = listing
+
+        rows = self.rows[column] = []
+
         if not packages:
 
             ctk.CTkLabel(
@@ -723,6 +732,22 @@ class PackagePicker:
                    pady=10)
 
             return []
+
+        # Shown when the search matches nothing in this list
+        no_match = ctk.CTkLabel(
+            listing,
+            text="No packages match the search.",
+            font=ui.font_body,
+            text_color=COLOR_MUTED,
+            anchor="w"
+        )
+
+        no_match.grid(row=len(packages) + 1, column=0, columnspan=5,
+                      sticky="w", padx=10, pady=10)
+
+        no_match.grid_remove()
+
+        self.rows[f"{column} empty"] = no_match
 
         headings = ["", "ID", "Package / Location", "Size"]
 
@@ -755,18 +780,26 @@ class PackagePicker:
             )
             tick.grid(row=line, column=0, padx=(10, 6), pady=6)
 
-            ctk.CTkLabel(
+            widgets = [tick]
+
+            id_label = ctk.CTkLabel(
                 listing,
                 text=package["id"],
                 font=ui.font_body,
                 text_color=COLOR_TEXT,
                 anchor="w"
-            ).grid(row=line, column=1, sticky="w", padx=6, pady=6)
+            )
+
+            id_label.grid(row=line, column=1, sticky="w", padx=6, pady=6)
+
+            widgets.append(id_label)
 
             # Name, with its install location small and grey underneath;
             # a long location wraps instead of being cut off
             names = ctk.CTkFrame(listing, fg_color="transparent")
             names.grid(row=line, column=2, sticky="ew", padx=6, pady=6)
+
+            widgets.append(names)
 
             ctk.CTkLabel(
                 names,
@@ -791,13 +824,17 @@ class PackagePicker:
 
             size, unit = launcher_api.size_parts(package["size"])
 
-            ctk.CTkLabel(
+            size_label = ctk.CTkLabel(
                 listing,
                 text=f"{format_number(size)} {unit}",
                 font=ui.font_body,
                 text_color=COLOR_TEXT,
                 anchor="w"
-            ).grid(row=line, column=3, sticky="w", padx=6, pady=6)
+            )
+
+            size_label.grid(row=line, column=3, sticky="w", padx=6, pady=6)
+
+            widgets.append(size_label)
 
             if show_env:
 
@@ -816,7 +853,11 @@ class PackagePicker:
 
                 self.replaces_labels[package["id"]] = replaces
 
+                widgets.append(replaces)
+
             ticks.append((tick, package))
+
+            rows.append((package, tick, widgets))
 
         return ticks
 
@@ -928,17 +969,64 @@ class PackagePicker:
 
         return next(t for t, p in ticks if p is package)
 
+    def filter_rows(self):
+        """Shows the rows whose ID, name or location has the search
+        text; ticked ones always stay."""
+
+        words = self.search.get().lower().split()
+
+        for column in (0, 1):
+
+            shown = 0
+
+            for package, tick, widgets in self.rows.get(column, []):
+
+                text = " ".join(
+                    (package["id"], package["name"], package["location"])
+                ).lower()
+
+                keep = tick.get() or all(word in text for word in words)
+
+                for widget in widgets:
+
+                    if keep:
+                        widget.grid()
+
+                    else:
+                        widget.grid_remove()
+
+                shown += bool(keep)
+
+            no_match = self.rows.get(f"{column} empty")
+
+            if no_match is not None:
+
+                if shown or not self.rows.get(column):
+                    no_match.grid_remove()
+
+                else:
+                    no_match.grid()
+
+        # Back to the top of what's left
+        for listing in (self.current_listing, self.new_listing):
+            listing._parent_canvas.yview_moveto(0)
+
     def show_current(self, package):
         """Scrolls the current list to the package just ticked for you."""
 
-        index = next(
-            i for i, (_, current) in enumerate(self.current_ticks)
-            if current is package
-        )
+        visible = [
+            current for current, tick, widgets in self.rows.get(0, [])
+            if widgets[0].winfo_manager()
+        ]
+
+        if package not in visible:
+            return
+
+        index = visible.index(package)
 
         canvas = self.current_listing._parent_canvas
 
-        canvas.yview_moveto(max(0, index - 2) / len(self.current_ticks))
+        canvas.yview_moveto(max(0, index - 2) / len(visible))
 
     def pairs(self):
         """[(new, current or None)] for the ticked new packages, and the

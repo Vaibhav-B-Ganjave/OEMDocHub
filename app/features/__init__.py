@@ -9,6 +9,7 @@ from app.features.design_document import DesignDocumentFeature
 from app.features.release_notes import ReleaseNotesFeature
 from app.features.impact_analysis import ImpactAnalysisFeature
 from app.features.deployment_plan import DeploymentPlanFeature
+from app.features.deployment_dashboard import DeploymentDashboardFeature
 
 
 FEATURES = [
@@ -16,5 +17,6 @@ FEATURES = [
     DesignDocumentFeature,
     ReleaseNotesFeature,
     ImpactAnalysisFeature,
-    DeploymentPlanFeature
+    DeploymentPlanFeature,
+    DeploymentDashboardFeature
 ]

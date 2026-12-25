@@ -7,6 +7,7 @@ python -m PyInstaller --noconfirm --onefile --windowed --name OEMDocHub ^
     --icon "%~dp0resources\icons\app.ico" ^
     --add-data "%~dp0resources;resources" ^
     --hidden-import app.features.document_finder.oem_search_app ^
+    --hidden-import xlrd ^
     --distpath dist --workpath build --specpath build ^
     main.py
 echo.

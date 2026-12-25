@@ -2,7 +2,7 @@
 
 import re
 
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 
 
 # Each zone's column in the plan and its offset from USA EST in hours.
@@ -25,7 +25,7 @@ EXCEL_OFFSETS = {"EST": 0, "CET": 6, "IST": 9.5, "CST": 12}
 
 
 # The plan as it was run for TcPLM 26.12.03 Client_CAD. The deployment
-# team changes each release, so their rows start with no one responsible.
+# team changes each release; it is typed once and fills TEAM_ROWS.
 # starts: "start" for the plan start, or ("after" | "with", row index)
 DEFAULT_ACTIVITIES = [
     ("Take QA system down", "0:30", "start", ""),
@@ -36,6 +36,12 @@ DEFAULT_ACTIVITIES = [
     ("Go/NoGo Meeting", "0:30", ("after", 3), "Marcel Kotrha/Poonam"),
     ("Roll back", "8:00", ("after", 5), "Sysadmin team")
 ]
+
+# The rows the deployment team typed in Responsible runs
+TEAM_ROWS = (0, 1, 2)
+
+# The plan always starts at 8:00 AM USA EST
+START_HOUR = 8
 
 
 # ===========================
@@ -71,39 +77,9 @@ def parse_duration(text):
     return round(hours * 60)
 
 
-def parse_offset(text):
-    """Hours from EST: 6, 9.5, 10:30, +12, -1 -> hours, or None."""
-
-    text = text.strip().replace(" ", "")
-
-    match = re.fullmatch(r"([+-]?)(\d{1,2}):(\d{2})", text)
-
-    if match:
-
-        hours = int(match.group(2)) + int(match.group(3)) / 60
-
-        return -hours if match.group(1) == "-" else hours
-
-    try:
-        return float(text)
-
-    except ValueError:
-        return None
-
-
 # ===========================
 # DISPLAY
 # ===========================
-
-
-def format_hours(hours):
-    """9.5 -> 9:30, as Excel shows the offsets."""
-
-    minutes = round(abs(hours) * 60)
-
-    sign = "-" if hours < 0 else ""
-
-    return f"{sign}{minutes // 60}:{minutes % 60:02d}"
 
 
 def format_moment(moment):
@@ -119,60 +95,6 @@ def format_start(moment):
 
     return f"{moment:%a}, {moment.day} {moment:%B %Y}, " + \
         format_moment(moment).split(" ", 2)[2] + " EST"
-
-
-# ===========================
-# DAYLIGHT SAVING
-# ===========================
-
-def nth_sunday(year, month, n):
-
-    first = date(year, month, 1)
-
-    return first + timedelta(days=(6 - first.weekday()) % 7 + 7 * (n - 1))
-
-
-def last_sunday(year, month):
-
-    following = date(year + month // 12, month % 12 + 1, 1)
-    last = following - timedelta(days=1)
-
-    return last - timedelta(days=(last.weekday() + 1) % 7)
-
-
-def us_eastern_dst(moment):
-    """Daylight time from 2 AM on the 2nd Sunday of March to 2 AM on
-    the 1st Sunday of November, US Eastern local time."""
-
-    year = moment.year
-
-    begins = datetime.combine(nth_sunday(year, 3, 2), datetime.min.time())
-    ends = datetime.combine(nth_sunday(year, 11, 1), datetime.min.time())
-
-    return begins + timedelta(hours=2) <= moment < ends + timedelta(hours=2)
-
-
-def europe_dst(utc_moment):
-    """Summer time from 1 AM UTC on the last Sunday of March to 1 AM UTC
-    on the last Sunday of October."""
-
-    year = utc_moment.year
-
-    begins = datetime.combine(last_sunday(year, 3), datetime.min.time())
-    ends = datetime.combine(last_sunday(year, 10), datetime.min.time())
-
-    return begins + timedelta(hours=1) <= utc_moment < ends + timedelta(hours=1)
-
-
-def season_note(start):
-
-    us = "daylight" if us_eastern_dst(start) else "standard"
-
-    utc_moment = start + timedelta(hours=4 if us == "daylight" else 5)
-
-    eu = "summer" if europe_dst(utc_moment) else "standard"
-
-    return f"On {start.day} {start:%b %Y}: US on {us} time, Europe on {eu} time"
 
 
 # ===========================

@@ -7,6 +7,7 @@ Pillow
 # Document Finder - reading files and SharePoint
 pandas
 openpyxl
+xlrd
 PyPDF2
 python-pptx
 requests

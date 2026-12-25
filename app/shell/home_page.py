@@ -26,7 +26,7 @@ from app.common.theme import (
 HOME_STEPS_MIN_WIDTH = 960
 
 # Home page tiles per row before wrapping
-HOME_TILES_PER_ROW = 4
+HOME_TILES_PER_ROW = 5
 
 def get_greeting():
 
