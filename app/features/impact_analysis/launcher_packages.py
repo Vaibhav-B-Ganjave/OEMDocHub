@@ -477,6 +477,17 @@ class LauncherPackages:
         """Pick each OEM's new packages (DEV) and the impacted ones they
         replace (PROD), side by side."""
 
+        # Live only, like the OEM list: not from an older sync's copy
+        if not launcher_api.oem_cads_live():
+
+            messagebox.showwarning(
+                "PPA Launcher Not Connected",
+                "Packages come live from the PPA Launcher. Connect to VPN, "
+                "then click Sync Now."
+            )
+
+            return
+
         oems = self.feature.story_oems()
 
         if not oems:

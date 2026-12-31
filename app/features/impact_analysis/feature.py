@@ -6,6 +6,11 @@ under the stories; Edit opens a package's fields when one needs changing.
 """
 
 import os
+import queue
+import shutil
+import tempfile
+import threading
+import webbrowser
 
 from tkinter import filedialog, messagebox
 
@@ -23,6 +28,7 @@ from app.common.theme import (
     COLOR_PRIMARY,
     COLOR_PRIMARY_SOFT,
     COLOR_ERROR,
+    COLOR_ERROR_SOFT,
     ICON_ANALYSIS,
     CARD_GAP
 )
@@ -47,7 +53,6 @@ from app.features.impact_analysis import launcher_api
 from app.features.impact_analysis.launcher_api import environment_text
 from app.features.impact_analysis.launcher_packages import LauncherPackages
 from app.features.impact_analysis.excel_preview import ExcelPreview
-from app.features.release_notes.feature import OEM_OPTIONS
 from app.features.release_notes.release_helpers import split_user_story
 
 
@@ -125,6 +130,8 @@ class ImpactAnalysisFeature(Feature):
         self.copy_oem_cad_down()
 
         self.update_oem_cad_choices()
+
+        self.show_live_state()
 
         stories = self.filled_stories()
 
@@ -349,6 +356,34 @@ class ImpactAnalysisFeature(Feature):
 
         card.pack(fill="both", expand=True, pady=(0, CARD_GAP))
 
+        # Shown while the PPA Launcher hasn't been read: the OEM list
+        # comes only from it, live
+        self.offline_note = ctk.CTkFrame(
+            body,
+            fg_color=COLOR_ERROR_SOFT,
+            corner_radius=8
+        )
+
+        self.make_small_button(
+            self.offline_note,
+            "⟳  Sync Now",
+            self.sync_from_details,
+            width=130
+        ).pack(side="right", padx=8, pady=6)
+
+        self.ui.wrap_label(ctk.CTkLabel(
+            self.offline_note,
+            text="OEM list comes live from the PPA Launcher, which isn't "
+                 "connected. Connect to VPN, then click Sync Now.",
+            font=self.ui.font_small,
+            text_color=COLOR_ERROR,
+            anchor="w",
+            justify="left"
+        )).pack(side="left", fill="x", expand=True, padx=14, pady=8)
+
+        # Unknown until the first refresh
+        self.shown_live = None
+
         self.story_grid = ctk.CTkFrame(body, fg_color="transparent")
         self.story_grid.pack(fill="x")
 
@@ -420,6 +455,9 @@ class ImpactAnalysisFeature(Feature):
 
         # The OEM its CAD list was last narrowed for
         row["cads_for"] = None
+
+        if self.shown_live is False:
+            self.lock_oem_cad(row, True)
 
         row["remove"] = self.make_remove_button(
             grid,
@@ -506,14 +544,44 @@ class ImpactAnalysisFeature(Feature):
     # ===========================
 
     def oem_choices(self):
-        """All, then the OEMs the Launcher's applications name (the usual
-        ones until the first sync)."""
+        """All, then the OEMs the Launcher's applications name; read live,
+        so none until the Launcher has been reached."""
 
         oems = [
             oem for oem in launcher_api.known_oem_cads() if oem != "All"
         ]
 
-        return OEM_EXTRA + (oems or OEM_OPTIONS)
+        return OEM_EXTRA + oems if oems else []
+
+    def show_live_state(self):
+        """Off the Launcher the OEM and CAD fields are locked and a note
+        says to connect; they open as soon as a live read works."""
+
+        live = launcher_api.oem_cads_live()
+
+        if live == self.shown_live:
+            return
+
+        self.shown_live = live
+
+        for row in self.story_rows:
+            self.lock_oem_cad(row, not live)
+
+        if live:
+            self.offline_note.pack_forget()
+
+        else:
+            self.offline_note.pack(fill="x", pady=(0, 10),
+                                   before=self.story_grid)
+
+    def lock_oem_cad(self, row, locked):
+
+        for field in ("oem", "cad"):
+            row[field].configure(state="disabled" if locked else "normal")
+
+    def sync_from_details(self):
+
+        self.launcher.sync(quiet=False)
 
     def cad_choices(self, oem):
         """The CADs the Launcher has for this OEM: Porsche -> Catia. An OEM
@@ -590,6 +658,10 @@ class ImpactAnalysisFeature(Feature):
         """Filled stories missing their OEM or CAD."""
 
         problems = []
+
+        if not launcher_api.oem_cads_live():
+            problems.append("PPA Launcher not connected: connect to VPN, "
+                            "then click Sync Now")
 
         for number, row in enumerate(self.story_rows, start=1):
 
@@ -1314,8 +1386,149 @@ class ImpactAnalysisFeature(Feature):
             self.ui,
             data,
             self.missing_details(data),
-            self.download_excel
+            self.download_excel,
+            self.publish_excel
         )
+
+    def publish_excel(self, preview):
+        """Saves the workbook to the SharePoint Impact Analysis folder
+        instead of this computer; the preview waits meanwhile."""
+
+        data = self.collect_document_data()
+
+        missing = self.missing_details(data)
+
+        if missing:
+
+            messagebox.showwarning(
+                "Details Missing",
+                "Please fill in:\n\n- " + "\n- ".join(missing),
+                parent=preview.window
+            )
+
+            return
+
+        # Only needed here, and it brings the Document Finder's sign-in
+        from app.features.impact_analysis import sharepoint_publish as sp
+
+        name = safe_file_name(data["file_name"]) + ".xlsx"
+
+        folder = tempfile.mkdtemp(prefix="impact-publish-")
+
+        try:
+            path = ImpactGenerator().generate(
+                data, os.path.join(folder, name)
+            )
+
+        except Exception as e:
+
+            messagebox.showerror("Couldn't Create Impact Analysis", str(e),
+                                 parent=preview.window)
+
+            return
+
+        publisher = sp.Publisher()
+
+        preview.set_busy(True)
+
+        def finished(error=None):
+
+            shutil.rmtree(folder, ignore_errors=True)
+
+            preview.set_busy(False)
+
+            if isinstance(error, sp.SignInClosed):
+                return
+
+            if error is not None:
+
+                messagebox.showerror(
+                    "Couldn't Publish to SharePoint",
+                    f"{error}\n\nCheck that the Impact Analysis folder opens "
+                    "in your browser, then try again.",
+                    parent=preview.window
+                )
+
+        def uploaded(address):
+
+            shutil.rmtree(folder, ignore_errors=True)
+
+            preview.close()
+
+            # The next release's packages are compared with these
+            self.launcher.remember_release(data["release"])
+
+            if messagebox.askyesno(
+                "Published to SharePoint",
+                f"{name} was saved to SharePoint:\n\nClientCAD Process "
+                "Documentation > Impact Analysis\n\nOpen the folder now?"
+            ):
+                webbrowser.open(sp.IMPACT_FOLDER_PAGE)
+
+        def upload():
+
+            preview.set_busy(True)
+
+            self.run_in_background(
+                lambda: publisher.upload(path, name),
+                uploaded,
+                finished
+            )
+
+        def prepared(exists):
+
+            if exists:
+
+                preview.set_busy(False)
+
+                if not messagebox.askyesno(
+                    "Replace File on SharePoint?",
+                    f"{name} is already in the Impact Analysis folder on "
+                    "SharePoint.\n\nReplace it with this one?",
+                    parent=preview.window
+                ):
+
+                    shutil.rmtree(folder, ignore_errors=True)
+
+                    return
+
+            upload()
+
+        self.run_in_background(
+            lambda: publisher.prepare(name),
+            prepared,
+            finished
+        )
+
+    def run_in_background(self, work, done, failed):
+        """work() in a thread; then done(result) or failed(error) here."""
+
+        results = queue.Queue()
+
+        def run():
+
+            try:
+                results.put((True, work()))
+
+            except Exception as e:
+                results.put((False, e))
+
+        threading.Thread(target=run, daemon=True).start()
+
+        def wait():
+
+            try:
+                ok, value = results.get_nowait()
+
+            except queue.Empty:
+
+                self.ui.root.after(200, wait)
+
+                return
+
+            (done if ok else failed)(value)
+
+        wait()
 
     def download_excel(self):
 

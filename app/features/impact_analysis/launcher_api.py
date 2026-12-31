@@ -53,11 +53,11 @@ NX_OEM = re.compile(r"^([A-Z][A-Z_]*[A-Z])\s+NX(?:\s|$|_)")
 CAPITALS = re.compile(r"[A-Z][A-Z_]*[A-Z]")
 
 # Capital words in those names that aren't OEMs
-NOT_OEMS = {"INT", "GC", "ACQ", "AERO", "GLOBAL", "OEM", "PRE", "FCC_NEW"}
+NOT_OEMS = {"GLOBAL", "OEM", "PRE"}
 
 # OEMs kept in capitals; the rest read as in past impact analyses: Porsche
 OEM_ACRONYMS = {"BMW", "VW", "HKMC", "GM", "FCA", "PSA", "MAN", "MMC",
-                "GAMC", "JLR"}
+                "GAMC", "JLR", "ACQ", "AERO", "GC", "INT"}
 
 
 class LauncherError(Exception):
@@ -378,20 +378,22 @@ def oem_cads(catalog):
     return result
 
 
-# The last sync's OEMs and CADs, kept in memory for the story rows' lists
-_oem_cads = None
+# The OEMs and CADs of a sync that worked while the app is open, for the
+# story rows' lists. Live only: the saved copy of an older sync isn't used
+_oem_cads = {}
 oem_cads_version = 0
 
 
 def known_oem_cads():
-    """{OEM: [CAD, ...]} from the last sync, or {} before any."""
-
-    global _oem_cads
-
-    if _oem_cads is None:
-        _oem_cads = read_sync().get("oem_cads") or {}
+    """{OEM: [CAD, ...]} read live from the Launcher, or {} until then."""
 
     return _oem_cads
+
+
+def oem_cads_live():
+    """True once the Launcher has been read while the app is open."""
+
+    return bool(_oem_cads)
 
 
 def remember_oem_cads(found):

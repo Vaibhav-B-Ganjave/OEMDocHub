@@ -34,12 +34,14 @@ WRAPPED = {"Details", "Impacted Packages", "New Package"}
 class ExcelPreview:
     """data: as collect_document_data returns it. missing: what still has
     to be filled in (not shown here: Download lists it). on_download:
-    called by the window's Download button."""
+    called by the window's Download button; on_publish(preview): by its
+    Publish button, the preview staying open while it publishes."""
 
-    def __init__(self, ui, data, missing, on_download):
+    def __init__(self, ui, data, missing, on_download, on_publish=None):
 
         self.ui = ui
         self.on_download = on_download
+        self.on_publish = on_publish
 
         self.window = window = ctk.CTkToplevel(ui.root, fg_color=COLOR_BG)
 
@@ -146,6 +148,21 @@ class ExcelPreview:
         )
 
         download.pack(side="right")
+
+        self.download_button = download
+        self.publish_button = None
+
+        # Saves it to SharePoint instead of this computer
+        if on_publish:
+
+            self.publish_button = ui.make_secondary_button(
+                footer,
+                "Publish to SharePoint",
+                lambda: self.on_publish(self),
+                width=220
+            )
+
+            self.publish_button.pack(side="right", padx=(0, 10))
 
         window.after(50, self.focus)
 
@@ -294,6 +311,27 @@ class ExcelPreview:
             self.window.lift()
             self.window.grab_set()
             self.window.focus_force()
+
+        except Exception:
+            pass
+
+    def set_busy(self, busy):
+        """While publishing: the buttons wait, Publish says so."""
+
+        for button in (self.download_button, self.publish_button):
+
+            if button is not None:
+                button.configure(state="disabled" if busy else "normal")
+
+        if self.publish_button is not None:
+            self.publish_button.configure(
+                text="Publishing..." if busy else "Publish to SharePoint"
+            )
+
+    def close(self):
+
+        try:
+            self.window.destroy()
 
         except Exception:
             pass
