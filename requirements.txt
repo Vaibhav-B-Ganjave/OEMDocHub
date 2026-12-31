@@ -12,3 +12,6 @@ PyPDF2
 python-pptx
 requests
 pywebview
+
+# Impact Analysis - notification mail through Outlook
+pywin32

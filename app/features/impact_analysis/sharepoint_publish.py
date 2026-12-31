@@ -13,6 +13,7 @@ import os
 from datetime import datetime
 import subprocess
 import sys
+import time
 from urllib.parse import quote, urlparse
 
 from app.features.document_finder.oem_search_app import (
@@ -38,7 +39,7 @@ IMPACT_FOLDER_PAGE = (
     "?id=" + quote(IMPACT_FOLDER, safe="")
 )
 
-# Told by mail (through SharePoint) after each successful Publish
+# Told by mail (SharePoint, or else Outlook) after each successful Publish
 NOTIFY_EMAIL = "pradnya.chavan-ext@adient.com"
 
 # Host -> signed-in session, for this run of the app
@@ -85,6 +86,66 @@ def sign_in(url):
     finally:
         # Only ever kept in memory after this
         os.remove(outfile)
+
+
+def error_detail(response):
+    """SharePoint's own explanation of a failed request."""
+
+    try:
+        data = response.json()
+
+        # "error" in verbose replies, "odata.error" in the others
+        error = data.get("error") or data["odata.error"]
+
+        return error["message"]["value"]
+
+    except Exception:
+        return response.reason
+
+
+def send_with_outlook(to, subject, body, wait=30):
+    """Sends from the Outlook account on this computer (classic Outlook).
+    Raises when it can't, or when the mail is still in the Outbox."""
+
+    import pythoncom
+    import win32com.client
+
+    # Runs in a background thread, which needs its own COM set-up
+    pythoncom.CoInitialize()
+
+    try:
+        outlook = win32com.client.Dispatch("Outlook.Application")
+
+        mapi = outlook.GetNamespace("MAPI")
+        mapi.Logon("", "", False, False)
+
+        outbox = mapi.GetDefaultFolder(4)
+        waiting = outbox.Items.Count
+
+        mail = outlook.CreateItem(0)
+        mail.To = to
+        mail.Subject = subject
+        mail.HTMLBody = body
+        mail.Send()
+
+        # An Outlook started only for this could close with the mail unsent
+        mapi.SendAndReceive(False)
+
+        deadline = time.monotonic() + wait
+
+        while outbox.Items.Count > waiting:
+
+            if time.monotonic() > deadline:
+                raise RuntimeError(
+                    "the mail is waiting in the Outlook Outbox; open "
+                    "Outlook to send it"
+                )
+
+            time.sleep(0.5)
+
+    finally:
+        outlook = mapi = outbox = mail = None
+        pythoncom.CoUninitialize()
 
 
 class SignInClosed(SharePointError):
@@ -187,11 +248,7 @@ class Publisher:
 
         if not response.ok:
 
-            try:
-                detail = response.json()["odata.error"]["message"]["value"]
-
-            except Exception:
-                detail = response.reason
+            detail = error_detail(response)
 
             raise SharePointError(
                 f"SharePoint error {response.status_code} - {detail}"
@@ -245,8 +302,12 @@ class Publisher:
             return ""
 
     def notify(self, name, address):
-        """Mails NOTIFY_EMAIL, through SharePoint, that name was published.
-        Call after upload (it reuses that sign-in)."""
+        """Mails NOTIFY_EMAIL that name was published. Call after upload
+        (it reuses that sign-in).
+
+        SharePoint is asked first. Microsoft has announced the end of its
+        mail service in SharePoint Online, so when it refuses, the mail goes
+        from this computer's Outlook instead."""
 
         who = self.publisher_name()
 
@@ -271,6 +332,23 @@ class Publisher:
             f"<table>{''.join(rows)}</table></div>"
         )
 
+        subject = f"New document published: {name}"
+
+        try:
+            self.send_with_sharepoint(NOTIFY_EMAIL, subject, body)
+
+        except SharePointError as sharepoint_problem:
+
+            try:
+                send_with_outlook(NOTIFY_EMAIL, subject, body)
+
+            except Exception as outlook_problem:
+                raise SharePointError(
+                    f"{sharepoint_problem}\nOutlook: {outlook_problem}"
+                )
+
+    def send_with_sharepoint(self, to, subject, body):
+
         site = self.source.origin + quote(self.source.web)
 
         self.post(
@@ -278,8 +356,8 @@ class Publisher:
             data=json.dumps({
                 "properties": {
                     "__metadata": {"type": "SP.Utilities.EmailProperties"},
-                    "To": {"results": [NOTIFY_EMAIL]},
-                    "Subject": f"New document published: {name}",
+                    "To": {"results": [to]},
+                    "Subject": subject,
                     "Body": body
                 }
             }),
