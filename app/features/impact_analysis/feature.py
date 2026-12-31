@@ -1449,7 +1449,9 @@ class ImpactAnalysisFeature(Feature):
                     parent=preview.window
                 )
 
-        def uploaded(address):
+        def uploaded(result):
+
+            address, mail_problem = result
 
             shutil.rmtree(folder, ignore_errors=True)
 
@@ -1458,19 +1460,41 @@ class ImpactAnalysisFeature(Feature):
             # The next release's packages are compared with these
             self.launcher.remember_release(data["release"])
 
+            mail = (
+                f"A notification mail was sent to {sp.NOTIFY_EMAIL}."
+                if mail_problem is None
+                else f"The file is published, but the notification mail to "
+                     f"{sp.NOTIFY_EMAIL} couldn't be sent:\n{mail_problem}"
+            )
+
             if messagebox.askyesno(
                 "Published to SharePoint",
                 f"{name} was saved to SharePoint:\n\nClientCAD Process "
-                "Documentation > Impact Analysis\n\nOpen the folder now?"
+                f"Documentation > Impact Analysis\n\n{mail}\n\n"
+                "Open the folder now?"
             ):
                 webbrowser.open(sp.IMPACT_FOLDER_PAGE)
+
+        def upload_and_notify():
+            """(file address, None or why the mail failed): a mail that
+            fails doesn't undo the publish."""
+
+            address = publisher.upload(path, name)
+
+            try:
+                publisher.notify(name, address)
+
+            except Exception as e:
+                return address, str(e)
+
+            return address, None
 
         def upload():
 
             preview.set_busy(True)
 
             self.run_in_background(
-                lambda: publisher.upload(path, name),
+                upload_and_notify,
                 uploaded,
                 finished
             )
