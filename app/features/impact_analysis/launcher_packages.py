@@ -509,15 +509,21 @@ class LauncherPackages:
             }
 
             # PROD is what users have now; DEV holds the next version.
-            # The picker lists both largest ID first
+            # A package in both is unchanged, so it's in neither list:
+            # impacted = only in PROD, new = only in DEV. The picker lists
+            # both largest ID first
+            def envs(p):
+                return p.get("envs", [])
+
             current = [
-                p for p in packages.values() if "PROD" in p.get("envs", [])
+                p for p in packages.values()
+                if "PROD" in envs(p) and "DEV" not in envs(p)
             ]
 
             new = [
                 p for p in packages.values()
                 if p["id"] not in shown
-                and "DEV" in p.get("envs", [])
+                and "DEV" in envs(p) and "PROD" not in envs(p)
             ]
 
             pairs = PackagePicker(self.ui, oem, current, new).result
@@ -584,7 +590,7 @@ class PackagePicker:
 
         self.search = ui.make_entry(
             window,
-            "Search both lists by ID, name or location"
+            "Search both lists by ID, name, application or location"
         )
 
         self.search.pack(fill="x", padx=24, pady=(0, 12))
@@ -801,14 +807,28 @@ class PackagePicker:
 
             widgets.append(names)
 
+            # The package name, then the application it belongs to
+            title = ctk.CTkFrame(names, fg_color="transparent")
+            title.pack(fill="x")
+
             ctk.CTkLabel(
-                names,
+                title,
                 text=package["name"],
                 font=ui.font_body,
                 text_color=COLOR_TEXT,
                 anchor="w",
                 height=20
-            ).pack(fill="x")
+            ).pack(side="left")
+
+            if package.get("app"):
+                ctk.CTkLabel(
+                    title,
+                    text=f"  ·  {package['app']}",
+                    font=ui.font_small,
+                    text_color=COLOR_PRIMARY,
+                    anchor="w",
+                    height=20
+                ).pack(side="left")
 
             # One line; a long one keeps its end: ...\PORSCHE\PAG_R34\
             ctk.CTkLabel(
@@ -889,13 +909,25 @@ class PackagePicker:
         return "..." + location[low:]
 
     def same_name(self, package):
-        """The current packages with this package's name, newest first."""
+        """The current packages of the same application with this
+        package's name, newest first; the same install location first."""
 
-        return [
+        found = [
             (tick, current) for tick, current in self.current_ticks
-            if current["name"].lower() == package["name"].lower()
+            if same_app(current, package)
+            and current["name"].lower() == package["name"].lower()
             and current["id"] != package["id"]
         ]
+
+        place = launcher_api.same_place(package["location"])
+
+        # Stable: newest first within each group
+        found.sort(
+            key=lambda pair:
+            launcher_api.same_place(pair[1]["location"]) != place
+        )
+
+        return found
 
     def new_ticked(self, tick, package):
 
@@ -945,6 +977,26 @@ class PackagePicker:
             if waiting and waiting["id"] not in self.links \
                     and self.tick_of(waiting, new=True).get():
 
+                # Only an older version of the same application can be
+                # what a new package replaces
+                if not same_app(current, waiting):
+
+                    tick.deselect()
+
+                    messagebox.showwarning(
+                        "Different Application",
+                        f"{current['id']}  {current['name']} is from "
+                        f"{current.get('app') or 'another application'}, "
+                        f"but the new package {waiting['id']}  "
+                        f"{waiting['name']} is from "
+                        f"{waiting.get('app') or 'another application'}."
+                        "\n\nPick the impacted package from the same "
+                        "application's PROD version.",
+                        parent=self.window
+                    )
+
+                    return
+
                 self.links[waiting["id"]] = current
                 self.waiting = None
 
@@ -982,7 +1034,8 @@ class PackagePicker:
             for package, tick, widgets in self.rows.get(column, []):
 
                 text = " ".join(
-                    (package["id"], package["name"], package["location"])
+                    (package["id"], package["name"], package["location"],
+                     package.get("app", ""))
                 ).lower()
 
                 keep = tick.get() or all(word in text for word in words)
@@ -1097,9 +1150,12 @@ class PackagePicker:
 
         if unused and not messagebox.askyesno(
             "Impacted Packages Without a New One",
-            "These impacted packages have no new package of the same name "
-            "ticked, so they won't be added:\n\n- "
-            + "\n- ".join(f"{p['name']} ({p['id']})" for p in unused)
+            "These impacted packages aren't paired with a new package of "
+            "the same application, so they won't be added:\n\n- "
+            + "\n- ".join(
+                f"{p['name']} ({p['id']}, {p.get('app') or 'no application'})"
+                for p in unused
+            )
             + "\n\nAdd the others anyway?",
             parent=self.window
         ):
@@ -1142,6 +1198,16 @@ def story_for(package, stories, feature):
             return story
 
     return stories[0] if stories else None
+
+
+def same_app(one, other):
+    """Two versions of one application share its applicationID, like
+    Catia BMW in PROD and in DEV."""
+
+    if one.get("app_id") and other.get("app_id"):
+        return one["app_id"] == other["app_id"]
+
+    return (one.get("app") or "").lower() == (other.get("app") or "").lower()
 
 
 def int_or_zero(text):

@@ -542,6 +542,18 @@ def oem_packages(catalog, oem, environments=None):
             except (TypeError, ValueError):
                 size = 0
 
+            envs = environments.get(app_ref(app), [])
+
+            # The same package in several versions of the application
+            # (e.g. unchanged in PROD and DEV): it's in all their
+            # environments
+            if package_id in packages:
+
+                known = packages[package_id]["envs"]
+                known.extend(env for env in envs if env not in known)
+
+                continue
+
             packages[package_id] = {
                 "id": package_id,
                 "file": package.get("fileName") or "",
@@ -550,8 +562,13 @@ def oem_packages(catalog, oem, environments=None):
                 "location": package.get("fileInstallPath") or "",
                 "app_id": str(app.get("applicationID") or ""),
                 "app": app.get("name") or "",
-                "envs": environments.get(app_ref(app), [])
+                "envs": list(envs)
             }
+
+    order = {name: i for i, name in enumerate(ENVIRONMENTS)}
+
+    for package in packages.values():
+        package["envs"].sort(key=lambda name: order.get(name, len(order)))
 
     return packages
 
